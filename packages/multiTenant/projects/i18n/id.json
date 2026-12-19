@@ -15,8 +15,6 @@
   "持码即可加入，新成员默认不限额。请只分享给信任的人。": "Memiliki kode dapat bergabung, anggota baru secara default tidak terbatas.Sila berbagi hanya dengan orang yang dipercaya.",
   "创建团队": "Membangun Tim",
   "打开项目 {0}": "Buka proyek {0}",
-  "单位为 Credits，预占也计入累计限额。": "Unit adalah kredit, dan pendapatan awal juga terhitung dalam jumlah kumulatif.",
-  "单位为 Credits。进行中任务的预占也计入限额。": "Unit adalah Credits.Pengambilan pra tugas yang dilakukan di tengah juga terhitung dalam batas.",
   "当前分类没有匹配的项目": "Kategori yang tidak sesuai dengan proyek",
   "等待 {0} 确认接任": "{0} mengkonfirmasi penerimaan",
   "读取失败，请刷新重试": "Baca gagal, silakan update ulang",
@@ -48,7 +46,6 @@
   "拒绝": "menolak",
   "累计限额": "Jumlah batasan",
   "累计消费": "Konsumsi kumulatif",
-  "累计消费（Credits）": "Konsumsi Akumulasi (Credit)",
   "浏览器未允许复制，请选中邀请码手动复制。": "Browser tidak memungkinkan salinan, pilih kode jemputan untuk salinan manual.",
   "留空不限额，填 0 暂停付费。消费和预占都计入限额，额度不会自动重置。": "Tinggal tanpa batas, isi 0 biaya penangguhan. konsumsi dan pra-pengambilalihan dikira batas, jumlah tidak akan secara otomatis disesuaikan.",
   "没有符合条件的团队": "Tak ada tim yang memenuhi syarat.",
@@ -123,5 +120,8 @@
   "正常项目": "Proyek yang normal",
   "正在读取团队…": "Saya sedang membaca tim...",
   "转让队长": "Pindah Kapten",
-  "转让队长并退出": "Mengalihkan Kapten dan Keluar"
+  "转让队长并退出": "Mengalihkan Kapten dan Keluar",
+  "单位为元，预占也计入累计限额。": "Unit adalah kredit, dan pendapatan awal juga terhitung dalam jumlah kumulatif.",
+  "单位为元。进行中任务的预占也计入限额。": "Unit adalah Credits.Pengambilan pra tugas yang dilakukan di tengah juga terhitung dalam batas.",
+  "累计消费（元）": "Konsumsi Akumulasi (Credit)"
 }

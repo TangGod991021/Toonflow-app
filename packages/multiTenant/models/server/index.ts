@@ -3,7 +3,7 @@ import { hasActiveAgentRuns } from "@toonflow/multi-tenant-scaffold/host/agent/r
 import { getChannel } from "@toonflow/multi-tenant-scaffold/host/utils/channel";
 import type { LoginParams } from "@toonflow/multi-tenant-scaffold/host/utils/channel";
 import { hasActiveTasks } from "@toonflow/multi-tenant-scaffold/host/utils/media/tasks";
-import { getPublicModelId, getTargetKey } from "../config";
+import { getTargetKey } from "../config";
 import type { ModelProvider, ModelRoute } from "../config";
 import type { PlatformModels } from "@toonflow/multi-tenant-scaffold/host/utils/ai/platformModels";
 import { requireAdmin } from "@toonflow/multi-tenant-scaffold/host/control";
@@ -12,11 +12,36 @@ import { modelGateway } from "./gateway";
 
 // 只向宿主公开可定价的目录，不含供应商或密钥。旧数据只用于迁移。
 export async function listProducts() {
-  return (await modelGateway.read()).routes.map(route => ({
-    id: route.id, publicId: getPublicModelId(route), label: route.label, type: route.type, enabled: route.enabled,
-  }));
+  return modelGateway.productDirectory();
 }
 export const legacyPrices = modelGateway.legacyPrices;
+
+// 上游 Toonflow 账号的实际金额与近期消耗，只读展示给后台，不修改账号或发起付款。
+export async function getCloudAccount(req: Request) {
+  requireAdmin(req);
+  const token = await modelGateway.cloudAccountToken();
+  if (!token) return { configured: false as const };
+  const channel = getChannel();
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  // 余额是主要信息；用量统计或任务记录暂时读取失败时仍显示余额。
+  const [balance, usage, tasks] = await Promise.allSettled([
+    channel.getPreviewData({ token }),
+    channel.getUsageStatistics({ startTime: start.getTime(), finishTime: Date.now(), groupBy: "model" }, { token }),
+    channel.getTaskRecords({ page: 1, limit: 20 }, { token }),
+  ]);
+  if (balance.status === "rejected") {
+    const status = (balance.reason as { status?: number } | null)?.status;
+    if (status === 401 || status === 403) throw Object.assign(new Error("Toonflow 账号授权无效，请重新登录"), { status: 400 });
+    throw balance.reason;
+  }
+  return {
+    configured: true as const,
+    balance: balance.value,
+    usage: usage.status === "fulfilled" ? usage.value : null,
+    tasks: tasks.status === "fulfilled" ? tasks.value : null,
+  };
+}
 
 export async function getModelRouting(req: Request) {
   requireAdmin(req);

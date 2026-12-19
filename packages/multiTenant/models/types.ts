@@ -55,6 +55,12 @@ export type ModelBilling = {
 };
 export type ModelRunFailure = Error & { billing?: ModelFinalization; status?: number; code?: string };
 export type ModelMap = { [K in ModelType]: unknown };
+export type CloudModelRoute = { publicId: string; label: string; type: ModelType; upstreamModelId: string };
+export type OfficialModelPricing = { model: string; type: ModelType; priceUnit?: string; billing: Record<string, unknown> };
+export type ProductDirectoryItem = {
+  id: string; publicId: string; label: string; type: ModelType; enabled: boolean;
+  official?: { priceUnit?: string; billing: Record<string, unknown> };
+};
 
 export type ModelCatalogResources<Cloud> = { cloud: Cloud | null; providers: ModelProvider[] };
 export type ModelExecutionResources<Cloud> = { cloud(): Promise<Cloud>; providers(): Promise<ModelProvider[]> };
@@ -82,6 +88,10 @@ export type ModelGatewayOptions<Upstreams extends ModelMap, Catalogs extends Mod
   cloud: {
     parse(value: unknown): Cloud;
     load(token: string, signal?: AbortSignal): Promise<Cloud>;
+    // 同步云端模型后可自动发布的模型列表（对外模型 ID、显示名、类型、上游模型 ID）。
+    catalog?(cloud: Cloud): CloudModelRoute[];
+    // 云端配置里保存的官方模型计费，供模型定价按站级倍率换算；只向宿主账务模块公开。
+    pricing?(cloud: Cloud): OfficialModelPricing[];
   };
   providers: {
     legacy(): Promise<ModelProvider[]>;

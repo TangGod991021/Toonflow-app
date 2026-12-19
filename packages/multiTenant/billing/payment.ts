@@ -17,7 +17,7 @@ export type PaymentOrder = {
   no: string;
   /** 支付金额：十进制字符串，最多六位小数，单位由支付服务决定（例如人民币元）。支付服务要求更少的小数位时由驱动报错。 */
   amount: string;
-  /** 给付款人看的订单标题，例如“100 Credits”。 */
+  /** 给付款人看的订单标题，例如“100 元”。 */
   subject: string;
   /** 成员选的付款渠道：驱动声明了 channels 时是其中一项的 id，否则为空字符串。 */
   channel: string;

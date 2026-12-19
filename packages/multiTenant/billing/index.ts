@@ -11,7 +11,7 @@ import type { PaymentChannel, PaymentDriver, PaymentLookup, PaymentNotice, Payme
 
 export { balanceListSchema, billingCreditSchema, billingUnit } from "./config";
 export { createModelBilling } from "./modelBilling";
-export type { Product, SavePrice } from "./priceConfig";
+export type { Product, SavePrice, PricePolicySnapshot, SavePricePolicy, ClearPrice, OfficialPrice } from "./priceConfig";
 export type { BillingCharge, BillingChargeList, BillingChargeReceipt, BillingCredit, BillingOverview, BillingPage, BillingReleaseMetadata, BillingSettlement, BillingSnapshot, BillingTransaction, BillingWallet, ChargeReserve, ChargeSettle, PaymentMethod, PaymentSave, PaymentSnapshot, PaymentTest, RechargeOffer, RechargeOrder, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RechargeSnapshot, RechargeStart, RedeemCode, RedeemCodeBatch, RedeemCodeCreate, RedeemCodeList, RedeemReceipt } from "./config";
 export { checkPaymentDriver, paymentSecretFields } from "./payment";
 export type { PaymentChannel, PaymentCreated, PaymentDriver, PaymentLookup, PaymentNotice, PaymentOrder, PaymentPaid, PaymentReply, PaymentStart, PaymentState } from "./payment";

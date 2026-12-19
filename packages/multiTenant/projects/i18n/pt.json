@@ -15,8 +15,6 @@
   "持码即可加入，新成员默认不限额。请只分享给信任的人。": "O código é aberto para todos, mas só para membros da comunidade, e não para outros usuários.",
   "创建团队": "Criar uma equipe",
   "打开项目 {0}": "Abrir o projeto {0}",
-  "单位为 Credits，预占也计入累计限额。": "O valor do crédito é calculado com base no valor de mercado, e também com base no valor do crédito.",
-  "单位为 Credits。进行中任务的预占也计入限额。": "A pré-reserva de missões em andamento também conta para o limite.",
   "当前分类没有匹配的项目": "Nenhum item encontrado nesta categoria.",
   "等待 {0} 确认接任": "Espera. {0} Confirmação de sucessão",
   "读取失败，请刷新重试": "A leitura falhou, por favor, atualize e tente novamente",
@@ -48,7 +46,6 @@
   "拒绝": "- Recusa.",
   "累计限额": "Limite cumulativo",
   "累计消费": "Consumo acumulado",
-  "累计消费（Credits）": "Consumo acumulado (Créditos)",
   "浏览器未允许复制，请选中邀请码手动复制。": "O navegador não permite copiar, selecione Copiar código de convite manualmente.",
   "留空不限额，填 0 暂停付费。消费和预占都计入限额，额度不会自动重置。": "Deixe em branco o valor ilimitado e preencha 0 para suspender o pagamento. O consumo e a pré-utilização são contabilizados no limite e o limite não é redefinido automaticamente.",
   "没有符合条件的团队": "Nenhuma equipa elegível",
@@ -123,5 +120,8 @@
   "正常项目": "Item normal",
   "正在读取团队…": "A carregar...",
   "转让队长": "Transferir o Capitão",
-  "转让队长并退出": "Transferir o Capitão e sair"
+  "转让队长并退出": "Transferir o Capitão e sair",
+  "单位为元，预占也计入累计限额。": "O valor do crédito é calculado com base no valor de mercado, e também com base no valor do crédito.",
+  "单位为元。进行中任务的预占也计入限额。": "A pré-reserva de missões em andamento também conta para o limite.",
+  "累计消费（元）": "Consumo acumulado (Créditos)"
 }

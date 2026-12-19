@@ -68,6 +68,7 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   const identity = u.multiTenant.requestIdentity(req);
   let billing: PlatformSettlement | undefined;
   let stream: ReturnType<typeof u.ai.streamAi> | undefined;
+  let streamFailed = false;
   let hasOutput = false;
   let clientClosed = false;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -89,6 +90,9 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
   if (req.aborted || res.destroyed || req.socket.destroyed) close();
   async function execute(_reservedId?: string, attempt?: Parameters<typeof u.ai.configureAttempt>[1]) {
     controller.signal.throwIfAborted();
+    // 每次尝试单独判断上游终态；上一次尝试的流不能当作本次是否提交的证据。
+    stream = undefined;
+    streamFailed = false;
     // 失败转移时每次尝试都按这次的转发目标重新组装上游；单机直接用原配置。
     const current = attempt ? u.ai.configureAttempt(configured, attempt) : configured;
     clearTimeout(deadline);
@@ -117,13 +121,16 @@ export default Router().post("/", validateFields(inputSchema.shape), async (req,
     }
     const message = await stream.result();
     hasOutput ||= message.content.some(part => part.type === "toolCall" || part.type === "text" && !!part.text || part.type === "thinking" && !!part.thinking);
+    streamFailed = message.stopReason === "error";
     // 上游报错又还没输出内容时抛出，让网关换下一个转发目标。
-    if (configured.route && message.stopReason === "error" && !hasOutput) throw new Error(message.errorMessage || "模型请求失败");
+    if (configured.route && streamFailed && !hasOutput) throw new Error(message.errorMessage || "模型请求失败");
     const usage = configured.route ? await stream.billingUsage() : undefined;
     return { value: { message, usage }, outcome: usage ? { kind: "usage", usage } as const : { kind: "unknown" } as const };
   }
+  // 上游用 HTTP 200 的流内错误事件明确报错且没有交付内容时属于明确失败，可以释放预占；请求被取消或链路中断仍按未知处理。
   const failure = (): PlatformOutcome => !stream?.upstreamSubmitted() ? { kind: "notSubmitted" }
-    : stream.upstreamRejected() ? { kind: "rejected", delivered: hasOutput } : { kind: "unknown" };
+    : stream.upstreamRejected() ? { kind: "rejected", delivered: hasOutput }
+      : streamFailed ? { kind: "failed", delivered: hasOutput } : { kind: "unknown" };
   try {
     controller.signal.throwIfAborted();
     const result = configured.execution ? await u.ai.platformModels().run({

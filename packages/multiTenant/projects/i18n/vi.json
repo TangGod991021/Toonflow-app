@@ -15,8 +15,6 @@
   "持码即可加入，新成员默认不限额。请只分享给信任的人。": "Mã có thể được tham gia, thành viên mới mặc định không giới hạn. vui lòng chia sẻ chỉ với những người tin tưởng.",
   "创建团队": "Tạo đội",
   "打开项目 {0}": "Mở dự án {0}",
-  "单位为 Credits，预占也计入累计限额。": "Các đơn vị là Credits, tiền thưởng cũng được tính trong số tiền thu nhập.",
-  "单位为 Credits。进行中任务的预占也计入限额。": "Các đơn vị là Credits.Từ tiền để thực hiện nhiệm vụ trung cũng được tính đến giới hạn.",
   "当前分类没有匹配的项目": "Các dự án không phù hợp với phân loại hiện tại",
   "等待 {0} 确认接任": "Đợi {0} Đánh nhận",
   "读取失败，请刷新重试": "Đọc thất bại, xin vui lòng cập nhật lại",
@@ -48,7 +46,6 @@
   "拒绝": "từ chối",
   "累计限额": "Giới hạn tích lũy",
   "累计消费": "Thuốc tiêu thụ tích lũy",
-  "累计消费（Credits）": "Thuế tiêu thụ (Credit)",
   "浏览器未允许复制，请选中邀请码手动复制。": "trình duyệt không được phép sao chép, hãy chọn mã mời để sao chép bằng tay.",
   "留空不限额，填 0 暂停付费。消费和预占都计入限额，额度不会自动重置。": "Không giới hạn, điền 0 Tạm ngừng thanh toán. tiêu thụ và tiền tệ đều được tính đến giới hạn, số lượng sẽ không tự động tái định.",
   "没有符合条件的团队": "Không có đội ngũ phù hợp",
@@ -123,5 +120,8 @@
   "正常项目": "Dự án bình thường",
   "正在读取团队…": "Đọc theo nhóm...",
   "转让队长": "Chuyển Captain",
-  "转让队长并退出": "Chuyển sang thuyền trưởng và rời đi."
+  "转让队长并退出": "Chuyển sang thuyền trưởng và rời đi.",
+  "单位为元，预占也计入累计限额。": "Các đơn vị là Credits, tiền thưởng cũng được tính trong số tiền thu nhập.",
+  "单位为元。进行中任务的预占也计入限额。": "Các đơn vị là Credits.Từ tiền để thực hiện nhiệm vụ trung cũng được tính đến giới hạn.",
+  "累计消费（元）": "Thuế tiêu thụ (Credit)"
 }

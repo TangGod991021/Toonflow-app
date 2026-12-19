@@ -14,7 +14,7 @@ export const priceRuleConditionSchema = z.strictObject({
   value: z.union([ruleScalarSchema, z.array(ruleScalarSchema).min(1).max(50)]),
 });
 
-// 价格以 Credits 计，不分币种。计价方式参考 TF-Router：按量（每百万 Token）、阶梯（按本次输入 Token 数分档）、按次、按秒、规则匹配（按请求参数选价）。
+// 价格以元计。计价方式参考 TF-Router：按量（每百万 Token）、阶梯（按本次输入 Token 数分档）、按次、按秒、规则匹配（按请求参数选价）。
 export const modelPriceSchema = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("perMillionTokens"), ...tokenRates }),
   z.strictObject({
@@ -49,7 +49,7 @@ function inPeriod({ start, end }: PricePeriod, time: string) {
   return start < end ? start <= time && time < end : start <= time || time < end;
 }
 
-const pricePlanSchema = z.discriminatedUnion("mode", [
+export const pricePlanSchema = z.discriminatedUnion("mode", [
   ...modelPriceSchema.options,
   z.strictObject({
     mode: z.literal("scheduled"),
@@ -88,8 +88,33 @@ export const savePriceSchema = z.strictObject({
   ? supportsPrice(type, price.defaultPrice) && price.periods.every(period => supportsPrice(type, period.price))
   : supportsPrice(type, price), "所选计价方式不适用于该模型类型");
 export type SavePrice = z.infer<typeof savePriceSchema>;
-export type Product = { id: string; type: ProductType; label: string; publicId: string; enabled: boolean };
-export type ProductPrice = Product & { revision: number; price?: PricePlan };
+// 官方价倍率：大于 0、最多六位小数，1 表示按官方价，0.8 表示官方价八折。
+export const priceMultiplierSchema = z.string().regex(/^(?:0|[1-9]\d{0,5})(?:\.\d{1,6})?$/, "倍率格式不正确")
+  .refine(value => {
+    const [whole = "0", fraction = ""] = value.split(".");
+    return BigInt(whole) > 0n || /[1-9]/.test(fraction);
+  }, "倍率必须大于 0")
+  .refine(value => Number(value) <= 1000, "倍率不能超过 1000");
+export const pricePolicySchema = z.strictObject({ multiplier: priceMultiplierSchema });
+export const savePricePolicySchema = z.strictObject({
+  multiplier: priceMultiplierSchema, expectedRevision: z.number().int().min(0).max(2147483646),
+});
+export const clearPriceSchema = z.strictObject({
+  routeId: z.uuid(), type: productTypeSchema, expectedRevision: z.number().int().min(0).max(2147483646),
+});
+export type PricePolicy = z.infer<typeof pricePolicySchema>;
+export type SavePricePolicy = z.infer<typeof savePricePolicySchema>;
+export type ClearPrice = z.infer<typeof clearPriceSchema>;
+export type OfficialPrice = { priceUnit?: string; billing: Record<string, unknown> };
+export type Product = { id: string; type: ProductType; label: string; publicId: string; enabled: boolean; official?: OfficialPrice };
+export type ProductPrice = Product & {
+  revision: number; price?: PricePlan;
+  // 没有手动保存过售价、当前按官方价 × 站级倍率计算时为 true。
+  auto?: boolean;
+  // 按当前倍率换算后的官方参考价；官方计费无法自动换算时为空。
+  officialPrice?: PricePlan;
+};
+export type PricePolicySnapshot = PricePolicy & { revision: number };
 export type ModelUsage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; requests?: number; seconds?: number };
 
 export function formatModelPrice(price: ModelPrice, translate: (value: string, values?: Record<string, unknown>) => string, priceUnit: string) {

@@ -1,14 +1,15 @@
 import { translate } from "@toonflow/i18n/vue";
-import { IconPlugConnected, IconRoute } from "@tabler/icons-vue";
+import { IconPlugConnected, IconRoute, IconWallet } from "@tabler/icons-vue";
 import type { AdminModule } from "@toonflow/multi-tenant-scaffold/admin/types";
 
-// 模型服务模块在后台的登记：供应商管理、模型路由两页。
+// 模型服务模块在后台的登记：供应商管理、模型路由、上游账号三页。
 export default {
   name: "models",
   groups: [{ group: "models", title: () => translate("模型服务"), shortTitle: () => translate("模型"), order: 30 }],
   routes: [
     { path: "providers", name: "multiTenantProviders", component: () => import("./providers.vue") },
     { path: "models", name: "multiTenantModels", component: () => import("./models.vue") },
+    { path: "account", name: "multiTenantUpstreamAccount", component: () => import("./account.vue") },
   ],
   menu: [
     {
@@ -19,6 +20,7 @@ export default {
       }),
     },
     { group: "models", order: 20, name: "multiTenantModels", label: () => translate("模型路由"), icon: IconRoute },
+    { group: "models", order: 25, name: "multiTenantUpstreamAccount", label: () => translate("上游账号"), icon: IconWallet },
   ],
   operations: () => ({ "providers/save": translate("保存供应商"), save: translate("保存模型路由"), cloud: translate("同步官方模型") }),
 } satisfies AdminModule;

@@ -46,12 +46,21 @@ export function isLocalWorkspaceRequest(req: Request) {
     try { assertAppRequest(req); return true; } catch { return false; }
   }
   // 页面标记的要求在 hasAppMarker 一处定义；来源核对沿用本机的写法（还比较协议），所以不直接调 assertAppRequest。
-  return isLocalHostRequest(req) && isSameOriginRequest(req) && hasAppMarker(req);
+  // ACT: 桌面宿主仍只允许本机管理；服务端宿主经反向代理时 socket 来源是 Docker 网关、Host 为域名，
+  // 本机判定会失败，改由同源校验把关（外部入口另有反向代理访问控制）；多租户与设备互联边界保持不变。
+  const remoteAllowed = !getRuntimePlatform().requiresLocalHost && !isMobileLinkRequest(req);
+  return (isLocalHostRequest(req) || remoteAllowed) && isSameOriginRequest(req) && hasAppMarker(req);
+}
+
+// ACT: 反向代理（nginx）终止 TLS 时，req.protocol 为 http；同源校验需使用转发后的协议。
+function requestProtocol(req: Request) {
+  const forwarded = req.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  return forwarded === "https" || forwarded === "http" ? forwarded : req.protocol;
 }
 
 function isSameOriginRequest(req: Request) {
   const origin = req.get("origin");
-  const localOrigin = `${req.protocol}://${req.get("host")}`;
+  const localOrigin = `${requestProtocol(req)}://${req.get("host")}`;
   return origin === undefined ? !!req.get("referer")?.startsWith(`${localOrigin}/`) : origin === localOrigin;
 }
 

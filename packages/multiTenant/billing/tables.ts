@@ -10,6 +10,8 @@ type Tables = {
     status: "verified" | "credited" | "conflict"; verifiedAt: number;
   };
   multiTenantModelPrice: { routeId: string; type: string; price: Json; revision: number };
+  // 站级官方价倍率：单行 JSON 加版本号，成员没有手动设置售价的模型按官方价 × 倍率计算。
+  multiTenantPricePolicy: { id: number; configuration: Json; revision: number };
   multiTenantWallet: { userId: string; balanceMicros: number; reservedMicros: number };
   multiTenantTeamUsage: { teamId: string; userId: string; spentMicros: number; reservedMicros: number };
   // 流水：credit 是余额增加（管理员手动增加、充值到账、兑换码），model 是一次按量计费的请求（预占、结算或释放）。
@@ -288,6 +290,16 @@ const schema: ModuleSchema = {
           .$call(engine(dialect)).execute();
       },
     },
+    "0009PricePolicy": {
+      async up(db) {
+        const type = columnTypes(dialect);
+        await db.schema.createTable("multiTenantPricePolicy").ifNotExists()
+          .addColumn("id", "integer", column => column.primaryKey())
+          .addColumn("configuration", type.json, column => column.notNull())
+          .addColumn("revision", "integer", column => column.notNull())
+          .$call(engine(dialect)).execute();
+      },
+    },
   }),
 };
 
@@ -520,6 +532,28 @@ export async function openBillingStore(dataDirectory: string) {
       }
       return changed(await db.updateTable("multiTenantModelPrice").set({ price: toJson(price), revision: expectedRevision + 1 })
         .where("routeId", "=", routeId).where("type", "=", type).where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
+    },
+    // 恢复跟随官方价：只在管理员页面的版本匹配时移除手动保存的售价，之后由官方价与倍率实时计算。
+    async deleteModelPrice(routeId: string, type: string, expectedRevision: number) {
+      return changed(await db.deleteFrom("multiTenantModelPrice")
+        .where("routeId", "=", routeId).where("type", "=", type).where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
+    },
+    async getPricePolicy() {
+      const row = await db.selectFrom("multiTenantPricePolicy").selectAll().where("id", "=", 1).executeTakeFirst();
+      return row && { configuration: fromJson<unknown>(row.configuration), revision: row.revision };
+    },
+    async writePricePolicy(configuration: Record<string, unknown>, expectedRevision: number) {
+      if (expectedRevision === 0) {
+        try {
+          await db.insertInto("multiTenantPricePolicy").values({ id: 1, configuration: toJson(configuration), revision: 1 }).execute();
+          return true;
+        } catch (cause) {
+          if (isDuplicate(cause)) return false;
+          throw cause;
+        }
+      }
+      return changed(await db.updateTable("multiTenantPricePolicy").set({ configuration: toJson(configuration), revision: expectedRevision + 1 })
+        .where("id", "=", 1).where("revision", "=", expectedRevision).executeTakeFirst()) === 1;
     },
     async getRecharge() {
       const row = await db.selectFrom("multiTenantRecharge").selectAll().where("id", "=", 1).executeTakeFirst();

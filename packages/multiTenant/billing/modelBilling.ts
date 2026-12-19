@@ -2,8 +2,13 @@ import { z } from "zod";
 import { billingUnit } from "./config";
 import { openBillingStore } from "./tables";
 import { calculateModelPrice, resolveModelPrice } from "./pricing";
-import { activeModelPrice, formatModelPrice, modelPriceSchema, productTypeSchema, savePriceSchema } from "./priceConfig";
-import type { ModelUsage, PricePlan, Product, ProductPrice, SavePrice } from "./priceConfig";
+import { officialPriceWithMultiplier } from "./officialPrice";
+import {
+  activeModelPrice, clearPriceSchema, formatModelPrice, modelPriceSchema, pricePolicySchema, productTypeSchema, savePricePolicySchema, savePriceSchema,
+} from "./priceConfig";
+import type {
+  ClearPrice, ModelUsage, PricePlan, PricePolicySnapshot, Product, ProductPrice, SavePrice, SavePricePolicy,
+} from "./priceConfig";
 import type { BillingService, PayerProof } from "./index";
 import type { BillingSettlement } from "./config";
 
@@ -30,7 +35,20 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
   legacyPrices(): Promise<(Route & { price: unknown })[]>;
 }) {
   async function database() { return await openBillingStore(dataDirectory) ?? fail("账务数据源不可用", 503); }
-  async function prices(routes: Route[]): Promise<Map<string, { price: PricePlan; revision: number }>> {
+  async function readPolicy(db: Awaited<ReturnType<typeof openBillingStore>> = undefined): Promise<PricePolicySnapshot> {
+    const store = db ?? await database();
+    const record = await store.getPricePolicy();
+    if (!record) return { multiplier: "1", revision: 0 };
+    const parsed = pricePolicySchema.safeParse(record.configuration);
+    if (!parsed.success) fail("价格倍率配置无效，请检查数据库记录", 503);
+    return { ...parsed.data, revision: record.revision };
+  }
+  const publicProduct = (product: Product) => {
+    const { official: _official, ...rest } = product;
+    return rest;
+  };
+  // 有效售价：管理员手动保存的售价优先；没有手动售价的路由按官方价 × 站级倍率实时生成。
+  async function prices(routes: Route[]): Promise<Map<string, { price: PricePlan; revision: number; auto: boolean }>> {
     if (!routes.length) return new Map();
     const db = await database();
     const requested = new Map(routes.map(route => [route.id, route.type]));
@@ -39,19 +57,31 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
       .filter(row => requested.get(row.routeId) === row.type)
       .map(row => {
         const { price } = savePriceSchema.parse({ routeId: row.routeId, type: row.type, price: row.price, expectedRevision: 0 });
-        return [row.routeId, { price, revision: row.revision }];
+        return [row.routeId, { price, revision: row.revision, auto: false }];
       }));
     const stored = await read();
-    if (stored.size === requested.size) return stored;
     // 旧配置的价格只迁入一次。即使两个实例同时迁移，插入冲突也不会覆盖管理员的新价格。
-    let migrated = false;
-    for (const item of await options.legacyPrices()) {
-      if (stored.has(item.id) || requested.get(item.id) !== item.type) continue;
-      const { price } = savePriceSchema.parse({ routeId: item.id, type: item.type, price: item.price, expectedRevision: 0 });
-      await db.writeModelPrice(item.id, item.type, price, 0);
-      migrated = true;
+    if (stored.size < requested.size) {
+      let migrated = false;
+      for (const item of await options.legacyPrices()) {
+        if (stored.has(item.id) || requested.get(item.id) !== item.type) continue;
+        const { price } = savePriceSchema.parse({ routeId: item.id, type: item.type, price: item.price, expectedRevision: 0 });
+        await db.writeModelPrice(item.id, item.type, price, 0);
+        migrated = true;
+      }
+      if (migrated) for (const [id, entry] of await read()) stored.set(id, entry);
     }
-    return migrated ? read() : stored;
+    const missing = routes.filter(route => !stored.has(route.id));
+    if (missing.length) {
+      const [products, policy] = await Promise.all([options.products(), readPolicy(db)]);
+      for (const route of missing) {
+        const product = products.find(item => item.id === route.id && item.type === route.type);
+        const converted = officialPriceWithMultiplier(product?.official, policy.multiplier);
+        const compatible = converted && savePriceSchema.safeParse({ routeId: route.id, type: route.type, price: converted.price, expectedRevision: 0 }).success;
+        if (converted && compatible) stored.set(route.id, { price: converted.price, revision: 0, auto: true });
+      }
+    }
+    return stored;
   }
 
   return {
@@ -59,8 +89,18 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
     getCharge: wallet.getCharge,
     async list(): Promise<ProductPrice[]> {
       const products = await options.products();
-      const current = await prices(products);
-      return products.map(product => ({ ...product, ...(current.get(product.id) ?? { revision: 0 }) }));
+      const [current, policy] = await Promise.all([prices(products), readPolicy()]);
+      return products.map(product => {
+        const entry = current.get(product.id);
+        const converted = officialPriceWithMultiplier(product.official, policy.multiplier);
+        const official = converted && savePriceSchema.safeParse({ routeId: product.id, type: product.type, price: converted.price, expectedRevision: 0 }).success
+          ? converted.officialPrice : undefined;
+        return {
+          ...publicProduct(product), revision: entry?.revision ?? 0,
+          ...(entry ? { price: entry.price, auto: entry.auto } : {}),
+          ...(official ? { officialPrice: official } : {}),
+        };
+      });
     },
     async save(input: SavePrice) {
       const value = savePriceSchema.parse(input);
@@ -69,7 +109,29 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
       await prices([route]);
       const db = await database();
       if (!await db.writeModelPrice(route.id, route.type, value.price, value.expectedRevision)) fail("售价已变更，请刷新后重试", 409);
-      return { ...route, price: value.price, revision: value.expectedRevision + 1 };
+      const policy = await readPolicy(db);
+      const official = officialPriceWithMultiplier(route.official, policy.multiplier)?.officialPrice;
+      return { ...publicProduct(route), price: value.price, revision: value.expectedRevision + 1, auto: false, ...(official ? { officialPrice: official } : {}) };
+    },
+    // 恢复跟随官方价：删除手动售价后改按官方价与倍率生效；没有官方价的路由恢复后不会开放给成员。
+    async clear(input: ClearPrice) {
+      const value = clearPriceSchema.parse(input);
+      const route = (await options.products()).find(item => item.id === value.routeId && item.type === value.type);
+      if (!route) fail("模型路由已变更，请刷新后再设置售价", 409);
+      const db = await database();
+      if (!await db.deleteModelPrice(route.id, route.type, value.expectedRevision)) fail("售价已变更，请刷新后重试", 409);
+      return { routeId: route.id, type: route.type };
+    },
+    readPolicy(): Promise<PricePolicySnapshot> {
+      return readPolicy();
+    },
+    async savePolicy(input: SavePricePolicy): Promise<PricePolicySnapshot> {
+      const value = savePricePolicySchema.parse(input);
+      const db = await database();
+      const current = await readPolicy(db);
+      if (current.revision !== value.expectedRevision) fail("价格倍率已变更，请重新加载后再保存", 409);
+      if (!await db.writePricePolicy({ multiplier: value.multiplier }, value.expectedRevision)) fail("价格倍率已变更，请重新加载后再保存", 409);
+      return { multiplier: value.multiplier, revision: value.expectedRevision + 1 };
     },
     async terms(routes: Route[]) {
       const stored = await prices(routes);

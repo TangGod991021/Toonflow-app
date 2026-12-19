@@ -38,6 +38,12 @@
         <el-table-column :label="translate('金额')" minWidth="140">
           <template #default="{ row }"><span class="numberText">{{ `${row.amount} ${billingUnit}` }}</span></template>
         </el-table-column>
+        <el-table-column :label="translate('操作')" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.status === 'reserved'" link type="warning" :loading="releasing === row.id" :disabled="!!releasing" @click="releaseReservation(row.id)">{{ translate("释放预占") }}</el-button>
+            <span v-else class="numberText">—</span>
+          </template>
+        </el-table-column>
       </el-table>
     </div>
     <el-pagination v-if="!listError && total" class="tableFooter" size="small" :currentPage="page" :pageSize="pageSize" :pageSizes="[10, 20, 50]" :total="total" :disabled="loading" :pagerCount="5" layout="total, sizes, prev, pager, next" @update:currentPage="changePage" @update:pageSize="changePageSize" />
@@ -49,7 +55,7 @@
 import { locale, translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { IconRefresh, IconSearch } from "@tabler/icons-vue";
-import { ElAlert, ElButton, ElForm, ElInput, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElTag, vLoading } from "element-plus";
+import { ElAlert, ElButton, ElForm, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElTag, vLoading } from "element-plus";
 import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { billingUnit, type BillingCharge, type BillingPage } from "../config";
 import "element-plus/es/components/alert/style/css";
@@ -57,6 +63,8 @@ import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/form/style/css";
 import "element-plus/es/components/input/style/css";
 import "element-plus/es/components/loading/style/css";
+import "element-plus/es/components/message/style/css";
+import "element-plus/es/components/message-box/style/css";
 import "element-plus/es/components/option/style/css";
 import "element-plus/es/components/pagination/style/css";
 import "element-plus/es/components/select/style/css";
@@ -76,6 +84,7 @@ const page = ref(1);
 const pageSize = ref(20);
 const total = ref(0);
 const loading = ref(false);
+const releasing = ref("");
 const listError = ref("");
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -152,6 +161,31 @@ function changePageSize(value: number) {
   pageSize.value = value;
   page.value = 1;
   void loadRecords();
+}
+
+// 待结算任务可能因上游结果未知或中断一直保留预占；管理员核对后填写原因释放，已结算或已释放的不会再次退额。
+async function releaseReservation(id: string) {
+  if (releasing.value) return;
+  const row = records.value.find(item => item.id === id);
+  if (!row) return;
+  try {
+    const { value } = await ElMessageBox.prompt(translate("请填写释放原因"), translate("释放预占"), {
+      confirmButtonText: translate("释放预占"), cancelButtonText: translate("取消"), closeOnClickModal: false,
+      inputPlaceholder: translate("例如：上游未交付，已与成员核对"),
+      inputValidator: (input: string) => !!input?.trim() || translate("请填写释放原因"),
+    });
+    releasing.value = row.id;
+    await props.request({
+      method: "POST", url: "/api/multiTenant/billing/release",
+      data: { userId: row.userId, requestId: row.id, reason: value.trim() },
+    });
+    ElMessage.success(translate("预占已释放"));
+    await loadRecords();
+  } catch (cause) {
+    if (cause === "cancel" || cause === "close") return;
+    if ((cause as { status?: number } | null)?.status === 401) emit("sessionExpired");
+    else ElMessage.error(cause instanceof Error ? cause.message : translate("释放预占失败，请重试"));
+  } finally { releasing.value = ""; }
 }
 
 onMounted(() => { void loadRecords(); });

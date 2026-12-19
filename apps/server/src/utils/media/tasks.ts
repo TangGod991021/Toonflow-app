@@ -420,7 +420,16 @@ async function reconcileCharge(task: MediaTask) {
   const previous = task.record.chargeStatus;
   if (task.record.state === "succeeded") await settleCharge(task, task.record.result?.data ?? []);
   else if (["failed", "cancelled"].includes(task.record.state)) return releaseCharge(task);
+  // 中断但可以确定从未提交上游（没有提交凭据、目标或任何检查点结果）时释放预占；已提交或结果未知仍保留。
+  else if (task.record.state === "interrupted" && neverSubmitted(task)) return releaseCharge(task, true);
   if (task.record.chargeStatus !== previous) await persist(task);
+}
+
+// 任务记录里没有任何已提交或已取得结果的证据：没有领取提交凭据、目标、供应商任务数据、资源数或文件。
+function neverSubmitted(task: MediaTask) {
+  const { checkpoint, submissionId } = task.record;
+  return !submissionId && !checkpoint.target && !checkpoint.providerData && checkpoint.assetCount === undefined
+    && !checkpoint.assets?.length && !checkpoint.files?.length;
 }
 
 // 调用方已持有任务锁。先保存取消状态，再用已有交付和提交证据对账。
@@ -671,6 +680,8 @@ export async function status(cwd: string, taskIds: string[], resume = false, own
           task.record.state = "interrupted";
           task.record.result ??= error("上次生成已中断，缺少可恢复的任务凭据，请先确认供应商任务状态", null, 409);
           await persist(task);
+          // 例如预占后、调用上游前进程退出的任务：没有任何提交证据时释放预占。
+          if (neverSubmitted(task)) await releaseCharge(task, true);
         }
       }
       return snapshot(task, owner);

@@ -86,7 +86,7 @@
           <div><dt>{{ translate("预占中") }}</dt><dd>{{ formatCredits(person.reservedMicros) }}</dd></div>
           <div><dt>{{ translate("累计限额") }}</dt><dd>{{ limitLabel(person) }}</dd></div>
         </dl>
-        <p class="note">{{ translate("单位为 Credits，预占也计入累计限额。") }}</p>
+        <p class="note">{{ translate("单位为元，预占也计入累计限额。") }}</p>
       </template>
       <teamProjects class="projects" :key="team.id" :projects="team.projects" :owner="owner" :disabled="locked || !!editing"
         @openProject="emit('openProject', $event)" @share="change({ action: 'share', projectId: $event }, translate('已共享项目'))"
@@ -98,7 +98,7 @@
         <h3>{{ translate("团队成员") }}<span>{{ team.members.length }}</span></h3>
         <div class="columns" aria-hidden="true">
           <span>{{ translate("成员") }}</span>
-          <span>{{ translate("累计消费（Credits）") }}</span>
+          <span>{{ translate("累计消费（元）") }}</span>
           <span>{{ translate("累计限额") }}</span>
           <span>{{ translate("操作") }}</span>
         </div>
@@ -143,7 +143,7 @@
           <form v-if="editing === person.userId" class="limitForm" @submit.prevent="saveLimit">
             <el-input ref="limitInputs" v-model="value" :disabled="locked" :maxlength="17" inputmode="decimal"
               :aria-label="translate('累计限额')" :placeholder="translate('不限额')" @keydown.esc="cancel">
-              <template #suffix>Credits</template>
+              <template #suffix>元</template>
             </el-input>
             <div class="actions">
               <el-button :disabled="locked" @click="cancel">{{ translate("取消") }}</el-button>

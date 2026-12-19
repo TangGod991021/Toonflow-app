@@ -9,6 +9,13 @@ import { mediaModelsSchema, parseAccountProviderSources, validateMediaProviderSo
 import { imageRatioSchema } from "@toonflow/multi-tenant-scaffold/host/utils/media/schemas";
 
 const mediaTypeSchema = z.enum(["image", "video", "audio"]);
+// 同步时一并保存官方模型的计费结构，供账务按站级倍率换算成员售价；旧存档缺省为空。
+const officialPriceSchema = z.object({
+  model: z.string().min(1).max(256),
+  type: z.enum(["text", "image", "video", "audio"]),
+  priceUnit: z.string().max(64),
+  billing: z.record(z.string(), z.json()),
+});
 const cloudLanguageSchema = providerSchema.extend({ token: z.string().trim().min(1).max(16384).optional() })
   .transform(value => ({ ...value, apiKey: value.token ?? value.apiKey }))
   .pipe(providerSchema.refine(value => !!value.apiKey.trim()));
@@ -18,8 +25,10 @@ export const cloudSchema = z.object({
   mediaSource: z.string().min(1).max(2 * 1024 * 1024),
   mediaModels: mediaModelsSchema,
   mediaToken: z.string().trim().min(1).max(16384).optional(),
+  officialPricing: z.array(officialPriceSchema).max(2000).default([]),
 });
 export type Cloud = z.infer<typeof cloudSchema>;
+export type OfficialPricing = z.infer<typeof officialPriceSchema>;
 
 // 上游的形状（调用一个上游模型要用的内容）由宿主的生成代码定义，见 utils/ai/platformModels.ts。
 const requestSchema = z.object({
@@ -32,17 +41,25 @@ function fail(message: string, status = 400): never { throw Object.assign(new Er
 
 export async function loadModelCloud(token: string, signal?: AbortSignal): Promise<Cloud> {
   let parsed: ReturnType<typeof parseAccountProviderSources>;
+  let officialPricing: OfficialPricing[];
   try {
-    const sources = await getChannel().getProviderSource({ token, signal });
+    const channel = getChannel();
+    const [sources, modelData] = await Promise.all([
+      channel.getProviderSource({ token, signal }),
+      channel.getModelData({ type: "all" }, { token, signal }),
+    ]);
     signal?.throwIfAborted();
     parsed = parseAccountProviderSources(sources);
+    officialPricing = modelData.map(model => ({
+      model: model.name, type: model.type, priceUnit: model.priceUnit, billing: JSON.parse(JSON.stringify(model.billing)),
+    }));
   } catch (cause) {
     if (signal?.aborted) fail("请求已取消", 499);
     const status = (cause as { status?: number })?.status;
     if (status === 401 || status === 403) fail("Toonflow 账号授权无效，请重新登录");
     fail("同步 Toonflow 模型失败，请稍后重试", 502);
   }
-  const payload = cloudSchema.safeParse({ accountToken: token, ...parsed });
+  const payload = cloudSchema.safeParse({ accountToken: token, ...parsed, officialPricing });
   if (!payload.success) fail("平台 Toonflow 云端配置无效", 502);
   return JSON.parse(JSON.stringify(payload.data));
 }

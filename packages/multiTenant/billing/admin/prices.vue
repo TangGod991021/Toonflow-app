@@ -1,6 +1,19 @@
 <template>
   <article class="adminPage pricesPage">
     <p class="pageDescription">{{ translate("按模型路由设置成员售价。未定价的路由暂不向成员开放，修改只影响新请求。") }}</p>
+    <section class="settingCard policyCard">
+      <div class="policyRow">
+        <div class="policyInfo">
+          <strong>{{ translate("官方价倍率") }}</strong>
+          <span>{{ translate("未手动设置售价的模型按 Toonflow 官方价 × 倍率自动计算，保存后立即生效；手动设置过售价的模型不受影响。") }}</span>
+        </div>
+        <div class="policyControl">
+          <el-input v-model="multiplier" dir="ltr" :maxlength="12" :disabled="policySaving || loading" :aria-label="translate('官方价倍率')" :placeholder="translate('例如 0.8 表示八折')" />
+          <el-button type="primary" :loading="policySaving" :disabled="loading" @click="saveMultiplier">{{ translate("保存倍率") }}</el-button>
+        </div>
+      </div>
+      <el-alert v-if="policyError" :title="policyError" type="error" :closable="false" showIcon />
+    </section>
     <section class="settingCard">
       <div class="toolbar">
         <el-input v-model="search" :placeholder="translate('搜索名称或模型 ID')" :aria-label="translate('搜索名称或模型 ID')" :prefixIcon="IconSearch" clearable />
@@ -15,17 +28,28 @@
         </el-table-column>
         <el-table-column :label="translate('类型')" width="92"><template #default="{ row }">{{ typeName(row.type) }}</template></el-table-column>
         <el-table-column :label="translate('路由状态')" width="105"><template #default="{ row }">{{ row.enabled ? translate("已启用") : translate("已停用") }}</template></el-table-column>
-        <el-table-column :label="translate('成员售价')" minWidth="225">
+        <el-table-column :label="translate('成员售价')" minWidth="260">
           <template #default="{ row }">
             <template v-if="row.price?.mode === 'scheduled'">
               <strong>{{ t`分时计价 · ${row.price.periods.length} 个时段` }}</strong>
               <div>{{ translate("默认价") }} · {{ formatModelPrice(row.price.defaultPrice, translate, billingUnit) }}</div>
             </template>
             <template v-else>{{ row.price ? formatModelPrice(row.price, translate, billingUnit) : translate("未定价") }}</template>
+            <div v-if="row.auto" class="priceMeta">
+              <el-tag size="small" type="success" effect="plain">{{ translate("跟随官方价") }}</el-tag>
+              <span v-if="row.officialPrice" class="officialHint">{{ translate("官方价") }} {{ formatPricePlan(row.officialPrice) }}</span>
+            </div>
+            <div v-else-if="row.price" class="priceMeta">
+              <el-tag size="small" type="info" effect="plain">{{ translate("自定义价") }}</el-tag>
+              <span v-if="row.officialPrice" class="officialHint">{{ translate("官方价") }} {{ formatPricePlan(row.officialPrice) }}</span>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column :label="translate('操作')" width="110" fixed="right">
-          <template #default="{ row }"><el-button link type="primary" :disabled="loading || saving" @click="edit(row.id)">{{ row.price ? translate("修改售价") : translate("设置售价") }}</el-button></template>
+        <el-table-column :label="translate('操作')" width="180" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" :disabled="loading || saving" @click="edit(row.id)">{{ row.price ? translate("修改售价") : translate("设置售价") }}</el-button>
+            <el-button v-if="!row.auto && row.officialPrice" link type="info" :loading="resetting === row.id" :disabled="loading || saving || !!resetting" @click="resetAuto(row.id)">{{ translate("跟随官方价") }}</el-button>
+          </template>
         </el-table-column>
       </el-table>
     </section>
@@ -64,23 +88,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
 import { IconPlus, IconRefresh, IconSearch, IconTrash } from "@tabler/icons-vue";
-import { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput, ElMessage, ElTabPane, ElTable, ElTableColumn, ElTabs, vLoading } from "element-plus";
+import { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTable, ElTableColumn, ElTabs, ElTag, vLoading } from "element-plus";
 import { t, translate } from "@toonflow/i18n/vue";
 import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { billingUnit } from "../config";
-import { formatModelPrice, maxPricePeriods, savePriceSchema, type ModelPrice, type PricePeriod, type ProductPrice, type ProductType } from "../priceConfig";
+import { formatModelPrice, maxPricePeriods, priceMultiplierSchema, savePriceSchema, type ModelPrice, type PricePeriod, type PricePlan, type ProductPrice, type ProductType } from "../priceConfig";
 import priceEditor from "./priceEditor.vue";
 import { trimPrice } from "./trimPrice";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
 import "element-plus/es/components/checkbox/style/css";
 import "element-plus/es/components/message/style/css";
+import "element-plus/es/components/message-box/style/css";
 import "element-plus/es/components/dialog/style/css";
 import "element-plus/es/components/input/style/css";
 import "element-plus/es/components/loading/style/css";
 import "element-plus/es/components/table/style/css";
 import "element-plus/es/components/table-column/style/css";
 import "element-plus/es/components/tabs/style/css";
+import "element-plus/es/components/tag/style/css";
 
 const props = defineProps<{ request: AdminRequest }>();
 const emit = defineEmits<{ sessionExpired: [] }>();
@@ -98,10 +124,19 @@ const periods = ref<(PricePeriod & { id: number })[]>([]);
 const activePeriod = ref(0);
 let periodId = 0;
 const onlyUnpriced = ref(false);
+const multiplier = ref("1");
+const policyRevision = ref(0);
+const policySaving = ref(false);
+const policyError = ref("");
+const resetting = ref("");
 const unpricedCount = computed(() => rows.value.filter(row => !row.price).length);
 const visible = computed(() => rows.value.filter(row => (!onlyUnpriced.value || !row.price)
   && [row.label, row.publicId].some(value => value.toLowerCase().includes(search.value.trim().toLowerCase()))));
 function typeName(type: ProductType) { return translate({ text: "文本", image: "图片", video: "视频", audio: "音频" }[type]); }
+function formatPricePlan(plan?: PricePlan) {
+  if (!plan) return "";
+  return plan.mode === "scheduled" ? translate("分时计价") : formatModelPrice(plan, translate, billingUnit);
+}
 function showError(cause: unknown) {
   if (controller.signal.aborted) return;
   if ((cause as { status?: number })?.status === 401) emit("sessionExpired");
@@ -113,6 +148,66 @@ async function load() {
   try { rows.value = await props.request<ProductPrice[]>({ method: "GET", url: "/api/multiTenant/billing/prices", signal: controller.signal }); }
   catch (cause) { showError(cause); }
   finally { loading.value = false; }
+}
+async function loadPolicy() {
+  policyError.value = "";
+  try {
+    const result = await props.request<{ multiplier: string; revision: number }>({ method: "GET", url: "/api/multiTenant/billing/prices/policy", signal: controller.signal });
+    multiplier.value = result.multiplier;
+    policyRevision.value = result.revision;
+  } catch (cause) {
+    if (controller.signal.aborted) return;
+    if ((cause as { status?: number } | null)?.status === 401) emit("sessionExpired");
+    else policyError.value = cause instanceof Error ? cause.message : translate("读取价格倍率失败，请刷新重试");
+  }
+}
+async function saveMultiplier() {
+  if (policySaving.value) return;
+  const value = multiplier.value.trim();
+  const parsed = priceMultiplierSchema.safeParse(value);
+  if (!parsed.success) {
+    policyError.value = translate(parsed.error.issues[0]?.message ?? "倍率格式不正确");
+    return;
+  }
+  policySaving.value = true;
+  policyError.value = "";
+  try {
+    const result = await props.request<{ multiplier: string; revision: number }>({
+      method: "PUT", url: "/api/multiTenant/billing/prices/policy",
+      data: { multiplier: value, expectedRevision: policyRevision.value }, signal: controller.signal,
+    });
+    multiplier.value = result.multiplier;
+    policyRevision.value = result.revision;
+    ElMessage.success(translate("官方价倍率已保存"));
+    await load();
+  } catch (cause) {
+    if (controller.signal.aborted) return;
+    if ((cause as { status?: number } | null)?.status === 401) emit("sessionExpired");
+    else policyError.value = cause instanceof Error ? cause.message : translate("保存价格倍率失败，请重试");
+  } finally { policySaving.value = false; }
+}
+async function resetAuto(id: string) {
+  if (resetting.value) return;
+  const row = rows.value.find(item => item.id === id);
+  if (!row) return;
+  try {
+    await ElMessageBox.confirm(translate("将移除该模型手动设置的售价，改为按官方价与倍率自动计算。"), translate("跟随官方价"), {
+      type: "warning", confirmButtonText: translate("确认"), cancelButtonText: translate("取消"), closeOnClickModal: false,
+    });
+  } catch { return; }
+  resetting.value = row.id;
+  try {
+    await props.request({
+      method: "POST", url: "/api/multiTenant/billing/prices/clear",
+      data: { routeId: row.id, type: row.type, expectedRevision: row.revision }, signal: controller.signal,
+    });
+    ElMessage.success(translate("已恢复跟随官方价"));
+    await load();
+  } catch (cause) {
+    if (controller.signal.aborted) return;
+    if ((cause as { status?: number } | null)?.status === 401) emit("sessionExpired");
+    else error.value = cause instanceof Error ? cause.message : translate("恢复官方价失败，请重试");
+  } finally { resetting.value = ""; }
 }
 function edit(id: string) {
   const row = rows.value.find(item => item.id === id);
@@ -164,13 +259,48 @@ async function save() {
   } catch (cause) { showError(cause); }
   finally { saving.value = false; }
 }
-onMounted(load);
+onMounted(() => { void load(); void loadPolicy(); });
 onBeforeUnmount(() => controller.abort());
 </script>
 
 <style lang="scss" scoped>
 .pricesPage {
   .toolbar { .el-input { max-width: 100%; } }
+  .policyCard {
+    padding: 14px 16px;
+    .policyRow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .policyInfo {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 220px;
+      flex: 1;
+      color: var(--el-text-color-regular);
+      font-size: 13px;
+      strong { color: var(--el-text-color-primary); font-size: 14px; }
+    }
+    .policyControl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      .el-input { width: 150px; }
+    }
+    .el-alert { margin-top: 10px; }
+  }
+  .priceMeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    .officialHint { color: var(--el-text-color-secondary); font-size: 12px; }
+  }
 }
 .priceSchedule {
   .scheduleHeader, .periodRow {

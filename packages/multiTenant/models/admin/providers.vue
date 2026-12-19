@@ -302,7 +302,7 @@ async function syncCloud(login = false) {
   requestError.value = "";
   const credentials = login ? { ...loginForm, userName: loginForm.userName.trim(), captcha: loginForm.captcha.trim() } : undefined;
   try {
-    const result = await props.request<{ revision: number; cloudConfigured: boolean }>({
+    const result = await props.request<{ revision: number; cloudConfigured: boolean; routesAdded?: number }>({
       method: "POST", url: "/api/multiTenant/models/cloud",
       // 渠道登录和获取供应商配置依次执行，单次超时为 20 秒。
       timeout: 45000,
@@ -312,7 +312,7 @@ async function syncCloud(login = false) {
     revision.value = result.revision;
     cloudConfigured.value = result.cloudConfigured;
     cloudVisible.value = false;
-    ElMessage.success(translate("文本和媒体模型已同步"));
+    ElMessage.success(result.routesAdded ? t`文本和媒体模型已同步，并自动新增 ${result.routesAdded} 个模型路由` : translate("文本和媒体模型已同步"));
     await loadCloudModels();
   } catch (cause) {
     if (controller.signal.aborted) return;

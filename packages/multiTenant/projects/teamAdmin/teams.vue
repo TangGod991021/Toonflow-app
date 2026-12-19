@@ -45,7 +45,7 @@
         :disabled="loading" :pagerCount="5" layout="total, prev, pager, next" @currentChange="load" />
     </section>
     <el-dialog v-model="visible" :title="t`${selected?.name ?? ''} · 成员用量`" width="min(620px, 92vw)" destroyOnClose @close="close">
-      <p class="memberNote">{{ translate("单位为 Credits。进行中任务的预占也计入限额。") }}</p>
+      <p class="memberNote">{{ translate("单位为元。进行中任务的预占也计入限额。") }}</p>
       <el-alert v-if="memberError" :title="memberError" type="error" :closable="false" showIcon>
         <el-button link type="primary" @click="visible = false; load(page)">{{ translate("返回并刷新团队列表") }}</el-button>
       </el-alert>

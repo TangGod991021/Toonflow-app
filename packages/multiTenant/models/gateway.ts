@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { getPublicModelId, getTargetKey, modelRouteSchema, modelRouteTargetSchema, modelRoutesSchema, modelRoutingRevisionSchema, modelUsageSchema, publicModelIdSchema, modelProviderSchema, modelProvidersSchema } from "./config";
+import { defaultModelCircuit, getPublicModelId, getTargetKey, modelRouteSchema, modelRouteTargetSchema, modelRoutesSchema, modelRoutingRevisionSchema, modelUsageSchema, publicModelIdSchema, modelProviderSchema, modelProvidersSchema } from "./config";
 import type { ManagedModelProvider, ModelProvider, ModelRoute, ModelRouteTarget, ModelUsage, ProviderConfigurationSnapshot } from "./config";
 import { createModelRouting } from "./routing";
-import type { AvailableModel, ModelAttempt, ModelCircuitState, ModelExecution, ModelFinalization, ModelGatewayOptions, ModelMap, ModelOutcome, ModelRequestContext, ModelRunFailure, ModelRunInput, ModelTargetUpstream, ModelType, ModelExecutionResources, PublicModel } from "./types";
+import type { AvailableModel, ModelAttempt, ModelCircuitState, ModelExecution, ModelFinalization, ModelGatewayOptions, ModelMap, ModelOutcome, ModelRequestContext, ModelRunFailure, ModelRunInput, ModelTargetUpstream, ModelType, ModelExecutionResources, ProductDirectoryItem, PublicModel } from "./types";
 
 // 统一模型网关：对外模型解析成转发目标、公开目录与报价、按权重尝试与熔断，以及每次请求的预占、结算与释放。
 // 只有账务挂载时才调用它提供的计价、调用前拦截与完成处理。
@@ -446,8 +446,60 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       try { cloud = options.cloud.parse(cloud); }
       catch { fail("平台 Toonflow 云端配置无效", 502); }
       signal?.throwIfAborted();
-      const saved = await routeAccess(() => routing.saveCloud(JSON.parse(JSON.stringify(cloud)), revision));
-      return { revision: saved.revision, cloudConfigured: saved.cloudConfigured };
+      // 新同步到的云端模型如果没有已存在的转发目标，自动创建一个已启用的路由；已有路由保持不变。
+      const identifiers = new Set(current.routes.flatMap(route => [route.id, getPublicModelId(route)]));
+      const bound = new Set(current.routes.flatMap(route => route.targets.map(target =>
+        `${route.type}|${target.target}|${target.providerId.toLowerCase()}|${target.upstreamModelId}`)));
+      const additions: ModelRoute[] = [];
+      for (const item of options.cloud.catalog?.(cloud) ?? []) {
+        const key = `${item.type}|toonflowCloud|toonflow|${item.upstreamModelId}`;
+        if (bound.has(key) || identifiers.has(item.publicId)) continue;
+        identifiers.add(item.publicId);
+        bound.add(key);
+        additions.push(modelRouteSchema.parse({
+          id: randomUUID(), publicId: item.publicId, label: item.label.trim().slice(0, 128) || item.publicId,
+          type: item.type, enabled: true,
+          targets: [{ target: "toonflowCloud", providerId: "toonflow", upstreamModelId: item.upstreamModelId, weight: 0 }],
+          circuit: defaultModelCircuit,
+        }));
+      }
+      const saved = await routeAccess(() => routing.saveCloud(JSON.parse(JSON.stringify(cloud)), revision, additions));
+      return { revision: saved.revision, cloudConfigured: saved.cloudConfigured, routesAdded: additions.length };
+    },
+    // 账务模块读取可定价模型与官方价目；不传供应商源码或凭据。
+    async productDirectory(): Promise<ProductDirectoryItem[]> {
+      const current = await read();
+      let pricing: { model: string; type: ModelType; priceUnit?: string; billing: Record<string, unknown> }[] = [];
+      if (current.cloudConfigured) {
+        try {
+          const raw = await routeAccess(() => routing.readCloud());
+          if (raw) {
+            const cloud = options.cloud.parse(raw);
+            pricing = options.cloud.pricing?.(cloud) ?? [];
+          }
+        } catch (cause) {
+          console.error("[模型定价] 读取官方价目失败", cause);
+        }
+      }
+      return current.routes.map(route => {
+        let official: ProductDirectoryItem["official"];
+        for (const target of [...route.targets].sort((left, right) => left.weight - right.weight)) {
+          if (target.target !== "toonflowCloud" || target.providerId.toLowerCase() !== "toonflow") continue;
+          const found = pricing.find(item => item.type === route.type && item.model === target.upstreamModelId);
+          if (found) {
+            official = { ...(found.priceUnit !== undefined ? { priceUnit: found.priceUnit } : {}), billing: found.billing };
+            break;
+          }
+        }
+        return { id: route.id, publicId: getPublicModelId(route), label: route.label, type: route.type, enabled: route.enabled, ...(official ? { official } : {}) };
+      });
+    },
+    // 平台云端账号令牌只在服务端用于读取上游账号金额与记录，不下发页面。
+    async cloudAccountToken(): Promise<string | undefined> {
+      if (!(await read()).cloudConfigured) return undefined;
+      const raw = await routeAccess(() => routing.readCloud());
+      const token = raw && typeof raw.accountToken === "string" ? raw.accountToken.trim() : "";
+      return token || undefined;
     },
     resolve,
     currentTerms,

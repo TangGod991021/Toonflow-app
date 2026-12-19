@@ -76,11 +76,12 @@ export function createModelRouting(dataDirectory: string) {
       }
       return state.configuration.cloudCipher ? secret.open(state.configuration.cloudCipher, "cloud") : null;
     },
-    async saveCloud(payload: Record<string, unknown>, expectedRevision: number): Promise<ModelRoutingSnapshot> {
+    async saveCloud(payload: Record<string, unknown>, expectedRevision: number, addedRoutes: ModelRoute[] = []): Promise<ModelRoutingSnapshot> {
       const revision = modelRoutingRevisionSchema.parse(expectedRevision);
       const { db, state } = await editableState(revision);
       const cloudCipher = await secret.seal(payload, "cloud");
-      return write(db, { ...state.configuration, cloudCipher }, revision);
+      const routes = addedRoutes.length ? [...state.configuration.routes, ...modelRoutesSchema.parse(addedRoutes)] : state.configuration.routes;
+      return write(db, { ...state.configuration, routes, cloudCipher }, revision);
     },
     async readProviders(expectedRevision?: number): Promise<Record<string, unknown> | null> {
       const state = await readState(await getDatabase());

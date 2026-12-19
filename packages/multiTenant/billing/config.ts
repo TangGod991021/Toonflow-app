@@ -2,8 +2,8 @@ import { z } from "zod";
 export { savePriceSchema } from "./priceConfig";
 
 // 这个文件只有契约，后台与创作端页面也引用，不能引入数据库或服务端模块。
-// 计费只有一种单位 Credits：余额、充值到账、兑换码、扣费都以它计，不区分币种。
-export const billingUnit = "Credits";
+// 计费只有一种单位（元）：余额、充值到账、兑换码、扣费都以它计。
+export const billingUnit = "元";
 // 金额是最多六位小数的十进制字符串，不超过十亿。
 const amountSchema = z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,6})?$/).pipe(z.string()
   .refine(value => BigInt(value.split(".")[0]!) < 1000000000n

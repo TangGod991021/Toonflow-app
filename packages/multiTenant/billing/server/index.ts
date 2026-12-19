@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { billingUnit } from "../config";
 import type { Sponsor } from "../tables";
 import type { BillingChargeList, BillingCredit, PaymentSave, PaymentSnapshot, PaymentTest, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RedeemCodeCreate, RedeemCodeList } from "../config";
-import { createBilling, createModelBilling, type PaymentNotice, type Product, type SavePrice } from "../index";
+import { createBilling, createModelBilling, type PaymentNotice, type Product, type SavePrice, type ClearPrice, type SavePricePolicy } from "../index";
 import conf from "@toonflow/multi-tenant-scaffold/host/utils/conf";
 import { t, translateMessage } from "@toonflow/multi-tenant-scaffold/host/lib/i18n";
 import { describeDriver, installDriverFile, removeDriverFile } from "@toonflow/multi-tenant-scaffold/host/utils/drivers";
@@ -43,6 +43,18 @@ export function listPrices(req: Request) {
 export function savePrice(req: Request, input: SavePrice) {
   requireAdmin(req);
   return accessControl(() => modelBilling.save(input));
+}
+export function clearModelPrice(req: Request, input: ClearPrice) {
+  requireAdmin(req);
+  return accessControl(() => modelBilling.clear(input));
+}
+export function getPricePolicy(req: Request) {
+  requireAdmin(req);
+  return accessControl(() => modelBilling.readPolicy());
+}
+export function savePricePolicy(req: Request, input: SavePricePolicy) {
+  requireAdmin(req);
+  return accessControl(() => modelBilling.savePolicy(input));
 }
 
 export async function getUserBilling(req: Request, userId: string) {

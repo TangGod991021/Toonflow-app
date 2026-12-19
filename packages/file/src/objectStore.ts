@@ -59,7 +59,23 @@ export function createObjectStore(options: ObjectStoreOptions): StorageBackend {
     const response = await options.send({ method: "HEAD", key: base + key });
     if (response.status === 404) return undefined;
     if (!response.ok) return failed(response);
-    return { key, size: Number(response.headers.get("content-length") ?? 0), modifiedAt: Date.parse(response.headers.get("last-modified") ?? "") || 0 };
+    const modifiedAt = Date.parse(response.headers.get("last-modified") ?? "") || 0;
+    const length = response.headers.get("content-length");
+    if (length !== null) {
+      await response.body?.cancel();
+      return { key, size: Number(length), modifiedAt };
+    }
+    // 有的服务（如阿里云 OSS）的 HEAD 响应不带 content-length，Bun 的 fetch 读不到大小；
+    // 改用 1 字节范围 GET，从 Content-Range 的总长度取得对象大小（空对象返回 416 且总长度为 0）。
+    const probe = await options.send({ method: "GET", key: base + key, headers: { Range: "bytes=0-0" } });
+    if (probe.status === 404) { await probe.body?.cancel(); return undefined; }
+    const total = /\/(\d+)\s*$/.exec(probe.headers.get("content-range") ?? "")?.[1];
+    if (probe.status === 416 || probe.ok) {
+      if (total === undefined) return failed(probe);
+      await probe.body?.cancel();
+      return { key, size: Number(total), modifiedAt };
+    }
+    return failed(probe);
   }
 
   async function open(key: string, range?: { start: number; end?: number }) {

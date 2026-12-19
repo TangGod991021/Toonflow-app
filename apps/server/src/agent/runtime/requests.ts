@@ -94,14 +94,18 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
       let hasOutput = false;
       // 已经推给调用方的事件；推过就不能再换转发目标。
       let delivered = false;
+      // 上游以错误事件（流内报错，HTTP 可能仍是 200）明确结束本次生成。
+      let upstreamFailed = false;
       let usageTracker = createBillingUsageTracker(model.api);
       const failure = (): PlatformOutcome => !usageTracker.submitted() ? { kind: "notSubmitted" }
-        : usageTracker.rejected() ? { kind: "rejected", delivered: hasOutput } : { kind: "unknown" };
+        : usageTracker.rejected() ? { kind: "rejected", delivered: hasOutput }
+          : upstreamFailed ? { kind: "failed", delivered: hasOutput } : { kind: "unknown" };
       const publishMessage = (message: AssistantMessage, usageKnown = false) => configured?.execution
         ? publicAiMessage(configured, message, usageKnown) as AssistantMessage : message;
       async function execute(attempt?: PlatformAttempt<Parameters<typeof configureAttempt>[1]["upstream"]>): Promise<Extract<AssistantMessageEvent, { type: "done" | "error" }>> {
         if (!configured?.execution) requireDirectModelAccess();
         options?.signal?.throwIfAborted();
+        upstreamFailed = false;
         if (toolFailure) { const { error } = toolFailure; toolFailure = undefined; throw error; }
         if (configured?.route && (model.provider !== configured.publicProviderId || model.id !== configured.model.id)) {
           throw new Error("模型路由与当前运行时不匹配");
@@ -410,6 +414,7 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
           }, scope: cwd, projectId: projectScope(cwd) },
           async execute(_chargeId, attempt) {
             const event = await execute(attempt);
+            upstreamFailed = event.type === "error" && event.reason === "error";
             // 上游报错又还没向调用方推送任何内容时抛出，让网关换下一个转发目标。
             if (event.type === "error" && event.reason === "error" && !delivered) throw new Error(event.error.errorMessage || "模型请求失败");
             const usage = await usageTracker.usage();

@@ -50,6 +50,7 @@ export default {
   overviewSections: [defineAsyncComponent(() => import("./overviewLists.vue"))],
   operations: () => ({
     "prices/save": translate("设置模型售价"),
+    "prices/policy": translate("保存官方价倍率"), "prices/clear": translate("恢复官方价"),
     credit: translate("调整余额"), release: translate("释放预扣费用"), "recharge/save": translate("保存充值设置"), "recharge/close": translate("关闭充值订单"),
     "payment/save": translate("保存支付方式"), "payment/drivers/install": translate("安装支付驱动"), "payment/drivers/uninstall": translate("卸载支付驱动"),
     "redeem/create": translate("生成兑换码"), "redeem/disable": translate("停用兑换码"),
