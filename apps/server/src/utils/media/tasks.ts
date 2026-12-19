@@ -379,6 +379,31 @@ async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = t
   if (charge?.status !== "settled") invalid("媒体任务扣费记录无效", 503);
 }
 
+// 交付文件已生成但后台结算因临时存储/探测错误失败时，隔一段时间自动重试，不把预占永远留在待处理。
+const settlementRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function scheduleDeliveredSettlement(task: MediaTask, attempt = 0) {
+  if (settlementRetryTimers.has(task.key) || attempt >= 6) return;
+  const delay = Math.min(300000, 15000 * 2 ** attempt);
+  const timer = setTimeout(() => {
+    settlementRetryTimers.delete(task.key);
+    void locked(task.key, async () => {
+      if (task.record.state !== "cancelled" || task.chargeFinalized || !task.record.checkpoint.files?.length) return;
+      try {
+        await settleCharge(task, task.record.checkpoint.files.map(({ path, mimeType, mediaType }) => ({ path, mimeType, mediaType })), AbortSignal.timeout(120000));
+        await persist(task);
+      } catch {
+        await persist(task).catch(() => undefined);
+        scheduleDeliveredSettlement(task, attempt + 1);
+      }
+    }).catch(cause => {
+      console.error("媒体任务后台结算失败", cause);
+      scheduleDeliveredSettlement(task, attempt + 1);
+    });
+  }, delay);
+  timer.unref?.();
+  settlementRetryTimers.set(task.key, timer);
+}
+
 async function releaseCharge(task: MediaTask, notSubmitted = false) {
   const { record } = task;
   if (record.platformFunded || !record.ownerUserId || task.chargeFinalized || !record.chargeId && !record.modelRouteCipher) return;
@@ -393,14 +418,21 @@ async function releaseCharge(task: MediaTask, notSubmitted = false) {
     catch (cause) { if ([403, 409].includes((cause as { status?: number } | null)?.status ?? 0)) return; throw cause; }
   }
   if (record.checkpoint.files?.length) {
-    // 输出记录写在公开文件之前；无法确认交付时保留预占，不能把取消作为拿到部分结果后的全额退款。
+    // 有交付文件时先按实际用量结算；暂时失败就留在待处理并自动重试，不把取消误当成全额退款。
     record.chargeStatus = "pendingReview";
     try {
       await settleCharge(task, record.checkpoint.files.map(({ path, mimeType, mediaType }) => ({ path, mimeType, mediaType })), AbortSignal.timeout(15000));
     } catch {
       await persist(task);
+      scheduleDeliveredSettlement(task);
       return;
     }
+    await persist(task);
+    return;
+  }
+  if (record.state === "cancelled") {
+    // 已取消且没有交付文件：自动释放预占，不长期占用可用余额；上游可能产生的费用由平台承担。
+    await finalizeCharge(task, { kind: "failed", delivered: false });
     await persist(task);
     return;
   }
@@ -420,15 +452,15 @@ async function reconcileCharge(task: MediaTask) {
   const previous = task.record.chargeStatus;
   if (task.record.state === "succeeded") await settleCharge(task, task.record.result?.data ?? []);
   else if (["failed", "cancelled"].includes(task.record.state)) return releaseCharge(task);
-  // 中断但可以确定从未提交上游（没有提交凭据、目标或任何检查点结果）时释放预占；已提交或结果未知仍保留。
-  else if (task.record.state === "interrupted" && neverSubmitted(task)) return releaseCharge(task, true);
+  // 中断且没有任何可交付证据（没有供应商任务数据、资源数、资源 URL 或文件）时自动释放预占；可恢复任务保留。
+  else if (task.record.state === "interrupted" && noDeliverableEvidence(task)) return releaseCharge(task, true);
   if (task.record.chargeStatus !== previous) await persist(task);
 }
 
-// 任务记录里没有任何已提交或已取得结果的证据：没有领取提交凭据、目标、供应商任务数据、资源数或文件。
-function neverSubmitted(task: MediaTask) {
-  const { checkpoint, submissionId } = task.record;
-  return !submissionId && !checkpoint.target && !checkpoint.providerData && checkpoint.assetCount === undefined
+// 任务记录里没有任何可恢复或可交付的结果证据：没有供应商任务数据、资源数、资源 URL 或已保存文件。
+function noDeliverableEvidence(task: MediaTask) {
+  const { checkpoint } = task.record;
+  return !checkpoint.providerData && checkpoint.assetCount === undefined
     && !checkpoint.assets?.length && !checkpoint.files?.length;
 }
 
@@ -680,8 +712,8 @@ export async function status(cwd: string, taskIds: string[], resume = false, own
           task.record.state = "interrupted";
           task.record.result ??= error("上次生成已中断，缺少可恢复的任务凭据，请先确认供应商任务状态", null, 409);
           await persist(task);
-          // 例如预占后、调用上游前进程退出的任务：没有任何提交证据时释放预占。
-          if (neverSubmitted(task)) await releaseCharge(task, true);
+          // 中断且没有可恢复或可交付证据的任务自动释放预占；可恢复任务继续保留。
+          if (noDeliverableEvidence(task)) await releaseCharge(task, true);
         }
       }
       return snapshot(task, owner);

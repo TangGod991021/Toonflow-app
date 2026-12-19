@@ -99,7 +99,9 @@ export function configureAgentRequests(session: AgentSession, limits?: { maxRequ
       let usageTracker = createBillingUsageTracker(model.api);
       const failure = (): PlatformOutcome => !usageTracker.submitted() ? { kind: "notSubmitted" }
         : usageTracker.rejected() ? { kind: "rejected", delivered: hasOutput }
-          : upstreamFailed ? { kind: "failed", delivered: hasOutput } : { kind: "unknown" };
+          : upstreamFailed ? { kind: "failed", delivered: hasOutput }
+            // 用户主动停止且还没有交付任何内容：自动释放预占，不长期占用余额。
+            : streamSignal.aborted && !hasOutput && !delivered ? { kind: "failed", delivered: false } : { kind: "unknown" };
       const publishMessage = (message: AssistantMessage, usageKnown = false) => configured?.execution
         ? publicAiMessage(configured, message, usageKnown) as AssistantMessage : message;
       async function execute(attempt?: PlatformAttempt<Parameters<typeof configureAttempt>[1]["upstream"]>): Promise<Extract<AssistantMessageEvent, { type: "done" | "error" }>> {
