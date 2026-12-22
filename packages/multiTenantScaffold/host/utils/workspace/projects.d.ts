@@ -3,7 +3,7 @@ import type { EventPermit } from "../../registry";
 
 export type ProjectRegistry = {
   /** 文件正式提交前在同一个事务中锁定项目登记，核对当前归属、共享权限和项目状态。 */
-  verifyWrite(transaction: unknown, userId: string, projectId: string): Promise<void>;
+  verifyWrite(transaction: unknown, userId: string, projectId: string, directory?: string): Promise<void>;
   /** 只枚举此账号已登记且未删除的项目目录，供独立的用量策略调用。 */
   directories(userId: string): Promise<string[]>;
   /** 新建或克隆项目前调用：确认请求来自已登录账号的应用页面。 */
@@ -18,4 +18,5 @@ export type ProjectRegistry = {
 export type WriteChange = ({ bytes: number } | { source: string }) & { replace?: string; target?: string; project?: string };
 export function projectRegistry(): ProjectRegistry;
 export function assertStorageAvailable(req: Request): Promise<void>;
-export function beginWorkspaceWrite(change: WriteChange, owner?: string): Promise<EventPermit | undefined>;
+/** 管理员代成员导入或恢复项目时，分别传入已认证的操作人和占用空间的项目所有者。 */
+export function beginWorkspaceWrite(change: WriteChange, userId?: string, ownerUserId?: string): Promise<EventPermit | undefined>;

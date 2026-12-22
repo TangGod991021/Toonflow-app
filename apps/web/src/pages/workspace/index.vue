@@ -68,7 +68,7 @@
       不用 visibility：它会传给每个子元素，对话很长时每次切换项目都要把两边的整段记录重算样式。opacity 藏起面板自己的底色和边框，后台时带 inert，不挡点击。 -->
     <floatingAgent v-if="agentAvailable" ref="agentPanel" v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible || !active" :style="active ? undefined : { contentVisibility: 'hidden', opacity: 0 }" @resize="agentWidth = $event" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
-    <modelInstallDialog ref="modelInstaller" />
+    <modelInstallDialog v-if="!publicWeb" ref="modelInstaller" />
   </main>
 </template>
 
@@ -81,6 +81,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import settings from "@/components/settings/index.vue";
 import modelInstallDialog from "@/components/settings/panels/pluginMarket/modelInstallDialog.vue";
 import modelLoginGuide from "@/components/modelLoginGuide.vue";
+import { emptyModelHint, type ModelKind } from "@toonflow/nodes-scaffold/nodeAi";
 import { generalSettings, settingsOpener, toonflowAccountToken } from "@/stores/settings";
 import { brandName, publicWeb } from "@/stores/multiTenant";
 import { useTenantFeature } from "@/pages/multiTenant/tenantUi";
@@ -133,7 +134,7 @@ const workspaceDialogOpen = computed(() => settingsVisible.value || !!modelInsta
 provide("openSettingsPanel", (id: string) => settingsDialog.value?.openPanel(id));
 provide("openModelInstaller", (id: string) => modelInstaller.value?.open(id));
 // 多租户成员不能自己添加模型：节点的模型列表为空时提示联系管理员，不显示单机的配置与登录引导。
-const memberModelGuide = () => h("span", translate("暂无可用模型，请联系管理员开通"));
+const memberModelGuide = ({ modelType = "text" }: { modelType?: ModelKind }) => h("span", emptyModelHint(modelType));
 provide("modelLoginGuide", computed(() => publicWeb.value ? memberModelGuide : !toonflowAccountToken.value ? modelLoginGuide : undefined));
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
 const toolbarTarget = computed(() => props.active && !workspaceDialogOpen.value

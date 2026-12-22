@@ -7,6 +7,7 @@ import { getModelLimits, getModelReasoning, providerSchema } from "@toonflow/mul
 import { getChannel } from "@toonflow/multi-tenant-scaffold/host/utils/channel";
 import { mediaModelsSchema, parseAccountProviderSources, validateMediaProviderSource } from "@toonflow/multi-tenant-scaffold/host/utils/media/provider";
 import { imageRatioSchema } from "@toonflow/multi-tenant-scaffold/host/utils/media/schemas";
+import { readMediaMetadata } from "./providerAdapters";
 
 const mediaTypeSchema = z.enum(["image", "video", "audio"]);
 // 同步时一并保存官方模型的计费结构，供账务按站级倍率换算成员售价；旧存档缺省为空。
@@ -278,7 +279,7 @@ const mediaAdapter: ModelAdapter<MediaUpstream, MediaCapabilities, Cloud> = {
         if (type === "text") return [];
         return providers.flatMap(provider => {
           if (provider.kind !== "media" || provider.id.toLowerCase() === "toonflow" || !provider.source) return [];
-          const metadata = validateMediaProviderSource(provider.source);
+          const metadata = readMediaMetadata(provider.source);
           return metadata.models.filter(model => model.type === type).map(model => ({ target: "backend" as const,
             providerId: provider.id, providerLabel: provider.label, modelId: model.id, label: model.label, type }));
         });
@@ -288,7 +289,7 @@ const mediaAdapter: ModelAdapter<MediaUpstream, MediaCapabilities, Cloud> = {
         const providers = await resources.providers();
         const provider = providers.find(item => item.kind === "media" && item.id === target.providerId);
         if (!provider?.source) fail("平台模型上游配置无效", 503);
-        const metadata = validateMediaProviderSource(provider.source);
+        const metadata = readMediaMetadata(provider.source);
         if (metadata.id !== target.providerId) fail("平台模型上游配置无效", 503);
         const model = metadata.models.find(item => item.id === target.upstreamModelId && item.type === type);
         if (!model) fail("平台模型上游不存在", 503);
@@ -308,7 +309,7 @@ const mediaAdapter: ModelAdapter<MediaUpstream, MediaCapabilities, Cloud> = {
         const model = cloud.mediaModels.find(item => item.id === target.upstreamModelId && item.type === type);
         if (!model) fail("平台模型上游不存在", 503);
         let metadata: ReturnType<typeof validateMediaProviderSource>;
-        try { metadata = validateMediaProviderSource(cloud.mediaSource); }
+        try { metadata = readMediaMetadata(cloud.mediaSource); }
         catch { fail("平台模型上游配置无效", 503); }
         if (metadata.id !== "toonflow") fail("平台模型上游配置无效", 503);
         return { source: cloud.mediaSource, config: {}, model, upstreamModelId: target.upstreamModelId, cloud: true,
