@@ -500,6 +500,12 @@ export async function openBillingStore(dataDirectory: string) {
         .limit(options.pageSize).offset((options.page - 1) * options.pageSize).execute();
       return { items: rows.map(billingOf), total };
     },
+    /** 指定时间范围内已结算的模型计费记录，供后台生成统计按明细汇总。 */
+    async listSettledModelCharges(start: number, end: number) {
+      const rows = await modelCharges.where("status", "=", "settled").where("createdAt", ">=", start).where("createdAt", "<", end)
+        .selectAll().execute();
+      return rows.map(billingOf);
+    },
     /** since 之后的任务数与已结算的消耗。 */
     async countCharges(since: number) {
       // 全站累计可能超过单钱包的安全整数范围。分开汇总整数与微单位余数，避免 SQLite 直接求和溢出和驱动转成浮点数。

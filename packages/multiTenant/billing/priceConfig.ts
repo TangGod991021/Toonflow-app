@@ -106,7 +106,7 @@ export type PricePolicy = z.infer<typeof pricePolicySchema>;
 export type SavePricePolicy = z.infer<typeof savePricePolicySchema>;
 export type ClearPrice = z.infer<typeof clearPriceSchema>;
 export type OfficialPrice = { priceUnit?: string; billing: Record<string, unknown> };
-export type Product = { id: string; type: ProductType; label: string; publicId: string; enabled: boolean; official?: OfficialPrice };
+export type Product = { id: string; type: ProductType; label: string; publicId: string; enabled: boolean; providerId?: string; official?: OfficialPrice };
 export type ProductPrice = Product & {
   revision: number; price?: PricePlan;
   // 没有手动保存过售价、当前按官方价 × 站级倍率计算时为 true。

@@ -56,6 +56,9 @@ export const modelUsageSchema = z.strictObject({
   cacheWrite: usageCount.optional(),
   requests: usageCount.optional(),
   seconds: z.number().finite().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  // 实际提供服务的转发目标（结算时记录），后台按厂商与上游模型统计生成耗时。
+  providerId: z.string().trim().min(1).max(96).optional(),
+  upstreamModelId: z.string().trim().min(1).max(256).optional(),
 });
 export type ModelUsage = z.infer<typeof modelUsageSchema>;
 export type ModelRoute = z.infer<typeof modelRouteSchema>;

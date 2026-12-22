@@ -276,10 +276,11 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     const adapter = options.adapters[execution.route.type as K];
     const limits = execution.targets.map(item => adapter.maximumUsage(attemptOf(execution, item), request));
     const usage: ModelUsage = {};
-    // 一个目标缺少用量上界，就不能借其他目标的数值为它预占。
+    // 一个目标缺少用量上界，就不能借其他目标的数值为它预占。厂商与上游模型只在结算时记录，不参与预占。
     for (const key of Object.keys(limits[0] ?? {}) as (keyof ModelUsage)[]) {
-      const values = limits.map(limit => limit[key]);
-      if (values.every(value => value !== undefined)) usage[key] = Math.max(...values);
+      if (key === "providerId" || key === "upstreamModelId") continue;
+      const values = limits.map(limit => limit[key] as number | undefined);
+      if (values.every((value): value is number => value !== undefined)) usage[key] = Math.max(...values);
     }
     return usage;
   }
@@ -539,7 +540,10 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
             break;
           }
         }
-        return { id: route.id, publicId: getPublicModelId(route), label: route.label, type: route.type, enabled: route.enabled, ...(official ? { official } : {}) };
+        const providers = [...new Set(route.targets.map(target => target.providerId))];
+        const providerId = providers.length === 1 ? providers[0] : undefined;
+        return { id: route.id, publicId: getPublicModelId(route), label: route.label, type: route.type, enabled: route.enabled,
+          ...(providerId ? { providerId } : {}), ...(official ? { official } : {}) };
       });
     },
     // 平台云端账号令牌只在服务端用于读取上游账号金额与记录，不下发页面。

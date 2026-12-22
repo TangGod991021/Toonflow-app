@@ -2,7 +2,7 @@ import type { Request } from "express";
 import { dirname } from "node:path";
 import { billingUnit } from "../config";
 import type { Sponsor } from "../tables";
-import type { BillingChargeList, BillingCredit, PaymentSave, PaymentSnapshot, PaymentTest, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RedeemCodeCreate, RedeemCodeList } from "../config";
+import type { BillingChargeList, BillingCredit, GenerationStatsQuery, PaymentSave, PaymentSnapshot, PaymentTest, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RedeemCodeCreate, RedeemCodeList } from "../config";
 import { createBilling, createModelBilling, type PaymentNotice, type Product, type SavePrice, type ClearPrice, type SavePricePolicy } from "../index";
 import conf from "@toonflow/multi-tenant-scaffold/host/utils/conf";
 import { t, translateMessage } from "@toonflow/multi-tenant-scaffold/host/lib/i18n";
@@ -88,6 +88,12 @@ export async function releaseUserReservation(req: Request, userId: string, reque
 export async function listBillingCharges(req: Request, options: BillingChargeList) {
   requireAdmin(req);
   return accessControl(() => billing.listCharges(options));
+}
+
+// 后台生成统计：按天/周/月汇总已结算视频任务的生成耗时，可按厂商与模型查看。
+export async function getGenerationStats(req: Request, input: GenerationStatsQuery) {
+  requireAdmin(req);
+  return accessControl(() => modelBilling.generationStats(input));
 }
 
 export async function getRecharge(req: Request) {

@@ -10,7 +10,8 @@ import type {
   ClearPrice, ModelUsage, PricePlan, PricePolicySnapshot, Product, ProductPrice, SavePrice, SavePricePolicy,
 } from "./priceConfig";
 import type { BillingService, PayerProof } from "./index";
-import type { BillingSettlement } from "./config";
+import { generationStatsQuerySchema } from "./config";
+import type { BillingSettlement, GenerationStatRow, GenerationStats, GenerationStatsGranularity, GenerationStatsQuery } from "./config";
 
 type Route = Pick<Product, "id" | "type">;
 type ModelRequest = {
@@ -27,6 +28,20 @@ const chargeDetailsSchema = z.strictObject({
 });
 
 function fail(message: string, status: number): never { throw Object.assign(new Error(message), { status }); }
+
+// 统计按服务器本地时间分桶：周从周一开始，月从 1 号开始。
+function statsBucketStart(time: number, granularity: GenerationStatsGranularity) {
+  const date = new Date(time);
+  date.setHours(0, 0, 0, 0);
+  if (granularity === "week") date.setDate(date.getDate() - (date.getDay() + 6) % 7);
+  else if (granularity === "month") date.setDate(1);
+  return date;
+}
+function statsBucketLabel(date: Date, granularity: GenerationStatsGranularity) {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return granularity === "month" ? `${date.getFullYear()}-${month}` : `${date.getFullYear()}-${month}-${String(date.getDate()).padStart(2, "0")}`;
+}
+function roundSeconds(value: number) { return Math.round(value * 1000) / 1000; }
 
 // 模型只提供可信的路由编号、请求和用量。定价、迁移、预占和结算都在账务中，不导入模型包。
 export function createModelBilling(dataDirectory: string, wallet: BillingService, options: {
@@ -132,6 +147,54 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
       if (current.revision !== value.expectedRevision) fail("价格倍率已变更，请重新加载后再保存", 409);
       if (!await db.writePricePolicy({ multiplier: value.multiplier }, value.expectedRevision)) fail("价格倍率已变更，请重新加载后再保存", 409);
       return { multiplier: value.multiplier, revision: value.expectedRevision + 1 };
+    },
+    // 后台生成统计：只统计已结算的视频模型任务，按时间桶、厂商、模型汇总平均服务端耗时与平均视频时长。
+    async generationStats(input: GenerationStatsQuery): Promise<GenerationStats> {
+      const value = generationStatsQuerySchema.parse(input);
+      const db = await database();
+      const [charges, products] = await Promise.all([db.listSettledModelCharges(value.start, value.end), options.products()]);
+      // 旧记录未保存实际转发目标时，用当前路由的厂商回退归因。
+      const routeProviders = new Map(products.map(product => [product.id, product.providerId ?? ""]));
+      const groups = new Map<string, { bucket: string; providerId: string; model: string; count: number; elapsedMs: number; videoSeconds: number; videoSamples: number }>();
+      let totalCount = 0, totalElapsedMs = 0, totalVideoSeconds = 0, videoSamples = 0;
+      for (const charge of charges) {
+        if (charge.details.type !== "video") continue;
+        const usage = charge.usage ?? {};
+        const providerId = typeof usage.providerId === "string" && usage.providerId.trim()
+          ? usage.providerId.trim()
+          : typeof charge.details.routeId === "string" ? routeProviders.get(charge.details.routeId) ?? "" : "";
+        const model = typeof charge.details.label === "string" && charge.details.label.trim()
+          ? charge.details.label.trim()
+          : typeof usage.upstreamModelId === "string" ? usage.upstreamModelId.trim() : "";
+        const elapsedMs = Math.max(0, charge.updatedAt - charge.createdAt);
+        const videoSeconds = typeof usage.seconds === "number" && Number.isFinite(usage.seconds) && usage.seconds > 0 ? usage.seconds : undefined;
+        const bucket = statsBucketLabel(statsBucketStart(charge.createdAt, value.granularity), value.granularity);
+        const key = JSON.stringify([bucket, providerId, model]);
+        const group = groups.get(key) ?? { bucket, providerId, model, count: 0, elapsedMs: 0, videoSeconds: 0, videoSamples: 0 };
+        group.count++;
+        group.elapsedMs += elapsedMs;
+        totalCount++;
+        totalElapsedMs += elapsedMs;
+        if (videoSeconds !== undefined) {
+          group.videoSeconds += videoSeconds;
+          group.videoSamples++;
+          totalVideoSeconds += videoSeconds;
+          videoSamples++;
+        }
+        groups.set(key, group);
+      }
+      const rows: GenerationStatRow[] = [...groups.values()].map(group => ({
+        bucket: group.bucket, providerId: group.providerId, model: group.model, count: group.count,
+        avgElapsedSeconds: roundSeconds(group.elapsedMs / 1000 / group.count),
+        avgVideoSeconds: group.videoSamples ? roundSeconds(group.videoSeconds / group.videoSamples) : null,
+      })).sort((left, right) => right.bucket.localeCompare(left.bucket)
+        || left.providerId.localeCompare(right.providerId) || left.model.localeCompare(right.model));
+      return {
+        granularity: value.granularity, start: value.start, end: value.end, totalCount,
+        avgElapsedSeconds: totalCount ? roundSeconds(totalElapsedMs / 1000 / totalCount) : null,
+        avgVideoSeconds: videoSamples ? roundSeconds(totalVideoSeconds / videoSamples) : null,
+        rows,
+      };
     },
     async terms(routes: Route[]) {
       const stored = await prices(routes);

@@ -59,6 +59,8 @@ export type CloudModelRoute = { publicId: string; label: string; type: ModelType
 export type OfficialModelPricing = { model: string; type: ModelType; priceUnit?: string; billing: Record<string, unknown> };
 export type ProductDirectoryItem = {
   id: string; publicId: string; label: string; type: ModelType; enabled: boolean;
+  // 路由全部转发目标同属一个供应商时给出，供后台按厂商统计旧记录。
+  providerId?: string;
   official?: { priceUnit?: string; billing: Record<string, unknown> };
 };
 

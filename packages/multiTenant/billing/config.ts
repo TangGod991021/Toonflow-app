@@ -176,3 +176,30 @@ export type BillingOverview = {
   charges: number;
   spent: string;
 };
+// 后台生成统计：按天/周/月汇总已结算视频任务的生成耗时，按厂商与模型分组，用于监控上游生成速度。
+export const generationStatsQuerySchema = z.strictObject({
+  granularity: z.enum(["day", "week", "month"]),
+  start: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  end: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+}).refine(value => value.end > value.start && value.end - value.start <= 400 * 24 * 60 * 60 * 1000, "统计时间范围无效");
+export type GenerationStatsQuery = z.infer<typeof generationStatsQuerySchema>;
+export type GenerationStatsGranularity = GenerationStatsQuery["granularity"];
+// avgElapsedSeconds 为从预占（任务提交）到结算完成的服务端耗时，avgVideoSeconds 为生成视频的时长；
+// providerId 为空表示旧记录未保存实际厂商，model 为模型路由名称。
+export type GenerationStatRow = {
+  bucket: string;
+  providerId: string;
+  model: string;
+  count: number;
+  avgElapsedSeconds: number;
+  avgVideoSeconds: number | null;
+};
+export type GenerationStats = {
+  granularity: GenerationStatsGranularity;
+  start: number;
+  end: number;
+  totalCount: number;
+  avgElapsedSeconds: number | null;
+  avgVideoSeconds: number | null;
+  rows: GenerationStatRow[];
+};

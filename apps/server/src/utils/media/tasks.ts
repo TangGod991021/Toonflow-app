@@ -342,10 +342,23 @@ async function finalizeCharge(task: MediaTask, outcome: PlatformOutcome) {
   return charge;
 }
 
+// 任务提交时记下的转发目标键是 JSON 数组 [target, providerId, upstreamModelId]，用于后台按厂商与上游模型统计生成耗时。
+function targetUsage(target: string | undefined) {
+  if (!target) return {};
+  try {
+    const parsed = JSON.parse(target) as unknown;
+    if (Array.isArray(parsed) && typeof parsed[1] === "string" && parsed[1].trim() && typeof parsed[2] === "string" && parsed[2].trim()) {
+      return { providerId: parsed[1].slice(0, 96), upstreamModelId: parsed[2].slice(0, 256) };
+    }
+  } catch { /* 旧任务或异常目标键不参与统计归因 */ }
+  return {};
+}
+
 async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = task.controller?.signal) {
   const { record } = task;
   if ((!record.chargeId && !record.platformFunded) || !record.ownerUserId || task.chargeFinalized) return;
-  if (record.chargeStatus === "released") invalid("媒体任务扣费已释放，不能继续交付", 409);
+  // 预占已被管理员释放：不再扣费，也不阻断已生成的交付结果。
+  if (record.chargeStatus === "released") { task.chargeFinalized = true; return; }
   if (record.chargeStatus === "settled") { task.chargeFinalized = true; return; }
   if (!record.modelRouteCipher || !record.request || !record.mediaType) invalid("媒体任务扣费记录无效", 409);
   if (!files.length) invalid("媒体任务扣费记录无效", 409);
@@ -373,9 +386,19 @@ async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = t
   signal?.throwIfAborted();
   // 平台承担的任务同样核对交付哈希，不需要探测收费秒数或访问钱包。
   if (record.platformFunded) return;
+  // 服务器缺少 ffprobe 或无法探测生成结果时，按请求时长结算：与预占时的用量一致，不让按秒计价的预占一直挂起。
+  if (record.mediaType === "video" && !durationKnown) {
+    const requested = "duration" in record.request ? record.request.duration : undefined;
+    if (typeof requested === "number" && Number.isFinite(requested) && requested > 0) {
+      durationMicros = Math.round(requested * microsPerSecond);
+      durationKnown = true;
+      console.warn("媒体任务无法探测视频时长，按请求时长结算", record.taskId, requested);
+    }
+  }
   // ACT: 媒体仅证明交付与实际用量，缺失时长是否阻止结算由统一网关按价格快照决定。
-  const usage = { requests: 1, ...(durationKnown ? { seconds: durationMicros / microsPerSecond } : {}) };
+  const usage = { requests: 1, ...(durationKnown ? { seconds: durationMicros / microsPerSecond } : {}), ...targetUsage(record.checkpoint.target) };
   const charge = await finalizeCharge(task, { kind: "usage", usage });
+  if (charge?.status === "released") return;
   if (charge?.status !== "settled") invalid("媒体任务扣费记录无效", 503);
 }
 
@@ -387,13 +410,18 @@ function scheduleDeliveredSettlement(task: MediaTask, attempt = 0) {
   const timer = setTimeout(() => {
     settlementRetryTimers.delete(task.key);
     void locked(task.key, async () => {
-      if (task.record.state !== "cancelled" || task.chargeFinalized || !task.record.checkpoint.files?.length) return;
+      const { record } = task;
+      if (task.chargeFinalized || record.chargeStatus !== "pendingReview") return;
+      const files = record.state === "succeeded"
+        ? record.result?.data ?? []
+        : record.checkpoint.files?.map(({ path, mimeType, mediaType }) => ({ path, mimeType, mediaType })) ?? [];
+      if (!files.length) return;
       try {
-        await settleCharge(task, task.record.checkpoint.files.map(({ path, mimeType, mediaType }) => ({ path, mimeType, mediaType })), AbortSignal.timeout(120000));
+        await settleCharge(task, files, AbortSignal.timeout(120000));
         await persist(task);
       } catch {
         await persist(task).catch(() => undefined);
-        scheduleDeliveredSettlement(task, attempt + 1);
+        if (!task.chargeFinalized && task.record.chargeStatus === "pendingReview") scheduleDeliveredSettlement(task, attempt + 1);
       }
     }).catch(cause => {
       console.error("媒体任务后台结算失败", cause);
@@ -450,8 +478,15 @@ async function releaseCharge(task: MediaTask, notSubmitted = false) {
 async function reconcileCharge(task: MediaTask) {
   if (task.record.platformFunded) return;
   const previous = task.record.chargeStatus;
-  if (task.record.state === "succeeded") await settleCharge(task, task.record.result?.data ?? []);
-  else if (["failed", "cancelled"].includes(task.record.state)) return releaseCharge(task);
+  if (task.record.state === "succeeded") {
+    try { await settleCharge(task, task.record.result?.data ?? []); }
+    catch (cause) {
+      // 已交付文件的结算失败不打断状态查询；保持待核对并继续后台重试。
+      if (task.record.chargeStatus !== "pendingReview") throw cause;
+      console.error("媒体任务核对结算失败，等待重试", cause);
+      scheduleDeliveredSettlement(task);
+    }
+  } else if (["failed", "cancelled"].includes(task.record.state)) return releaseCharge(task);
   // 中断且没有任何可交付证据（没有供应商任务数据、资源数、资源 URL 或文件）时自动释放预占；可恢复任务保留。
   else if (task.record.state === "interrupted" && noDeliverableEvidence(task)) return releaseCharge(task, true);
   if (task.record.chargeStatus !== previous) await persist(task);
@@ -542,7 +577,18 @@ async function execute(task: MediaTask, resume: boolean, assertProject?: Project
     });
     await locked(task.key, async () => {
       if (record.state !== "running") return;
-      await settleCharge(task, files);
+      try {
+        await settleCharge(task, files);
+      } catch (cause) {
+        // 交付文件已生成并写入：结算暂时失败时保留结果并标记待核对，由后台重试，不再把任务误标为中断。
+        console.error("媒体任务结算失败，等待重试", cause);
+        if (record.chargeStatus !== "released") record.chargeStatus = "pendingReview";
+        record.state = "succeeded";
+        record.result = success(files);
+        await persist(task);
+        if (!task.chargeFinalized) scheduleDeliveredSettlement(task);
+        return;
+      }
       record.state = "succeeded";
       record.result = success(files);
       await persist(task);

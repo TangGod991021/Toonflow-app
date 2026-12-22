@@ -1,5 +1,5 @@
 import { translate } from "@toonflow/i18n/vue";
-import { IconCash, IconCoins, IconListCheck, IconReceipt, IconTicket, IconWallet } from "@tabler/icons-vue";
+import { IconCash, IconClock, IconCoins, IconListCheck, IconReceipt, IconTicket, IconWallet } from "@tabler/icons-vue";
 import { defineAsyncComponent, ref } from "vue";
 import { billingUnit, type BillingOverview } from "../config";
 import type { AdminModule, OverviewStat } from "@toonflow/multi-tenant-scaffold/admin/types";
@@ -19,9 +19,11 @@ export default {
     { path: "recharge", name: "multiTenantRecharge", component: () => import("./recharge.vue") },
     { path: "redeem", name: "multiTenantRedeem", component: () => import("./redeem.vue") },
     { path: "records", name: "multiTenantRecords", component: () => import("./records.vue") },
+    { path: "stats", name: "multiTenantGenerationStats", component: () => import("./stats.vue") },
   ],
   menu: [
     { group: "models", order: 30, name: "multiTenantPrices", label: () => translate("模型定价"), icon: IconCoins, visible: () => pricingAvailable.value },
+    { group: "models", order: 35, name: "multiTenantGenerationStats", label: () => translate("生成统计"), icon: IconClock },
     { group: "billing", order: 10, name: "multiTenantBalances", label: () => translate("账户余额"), icon: IconCash },
     {
       group: "billing", order: 30, name: "multiTenantRecharge", label: () => translate("充值与支付"), icon: IconWallet,
