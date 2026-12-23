@@ -30,7 +30,7 @@ const modelBilling = z.object({
     cacheRead: modelPrice.optional(), cacheWrite: modelPrice.optional(), steps: z.array(modelPriceStep),
   })).optional(),
   idleSteps: z.array(modelPriceStep).optional(), idleCacheRead: modelPrice.optional(), idleCacheWrite: modelPrice.optional(),
-  ruleText: z.object({ description: z.string().optional() }).optional(),
+  ruleText: z.looseObject({ description: z.string().optional() }).optional(),
 });
 const modelData = z.array(z.object({
   id: z.number().int().positive(), codeName: z.string().min(1), type: z.enum(modelTypes),
@@ -522,6 +522,7 @@ export class Toonflow implements Channel {
         || (item.billingType === 3 && !billing.steps)
         || (item.billingType === 4 && !ruleText)
         || (item.billingType === 5 && (!billing.periods || !billing.idleSteps))) fail("模型计费响应格式不正确", 502);
+      const { description: ruleDescription, ...rule } = ruleText ?? {};
       return {
         id: item.id, name: item.codeName, type: item.type,
         abilities: parseModelJson(item.ability, z.array(z.string())),
@@ -530,7 +531,8 @@ export class Toonflow implements Channel {
         billing: {
           type: item.billingType, ...billing,
           ...([0, 3, 5].includes(item.billingType) ? { tokenUnit: 1000000 } : {}),
-          ...(ruleText?.description !== undefined ? { ruleDescription: ruleText.description } : {}),
+          ...(ruleDescription !== undefined ? { ruleDescription } : {}),
+          ...(Object.keys(rule).length ? { rule } : {}),
         },
       };
     });

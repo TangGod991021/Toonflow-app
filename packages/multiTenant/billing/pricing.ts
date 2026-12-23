@@ -30,7 +30,18 @@ function amount(numerator: bigint, denominator: bigint) {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
+// 请求里没有单独的参考素材类型字段，按视频/图片/音频参考数组和首尾帧推导；规则里只区分是否含参考视频。
+function referenceMediaType(request: unknown) {
+  if (!request || typeof request !== "object" || Array.isArray(request)) return undefined;
+  const value = request as Record<string, unknown>;
+  if (Array.isArray(value.videos) && value.videos.length) return "video";
+  if (Array.isArray(value.referenceOrder) && value.referenceOrder.some(item => item && typeof item === "object"
+    && !Array.isArray(item) && (item as Record<string, unknown>).type === "video")) return "video";
+  return "other";
+}
+
 function readField(request: unknown, field: string) {
+  if (field === "reference.media_type") return referenceMediaType(request);
   let value: unknown = request;
   for (const key of field.split(".")) {
     if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, key)) return undefined;

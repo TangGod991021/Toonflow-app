@@ -46,7 +46,10 @@ export async function getCloudAccount(req: Request) {
 
 export async function getModelRouting(req: Request) {
   requireAdmin(req);
-  return withMediaMetadata(async () => modelGateway.adminRouting(await modelGateway.read()));
+  return withMediaMetadata(async () => {
+    await modelGateway.ensureCloudFresh();
+    return modelGateway.adminRouting(await modelGateway.read());
+  });
 }
 
 export async function getAvailableModels(req: Request) {

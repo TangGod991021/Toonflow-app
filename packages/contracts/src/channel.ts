@@ -214,6 +214,8 @@ export type ModelBilling = {
   idleCacheRead?: number;
   idleCacheWrite?: number;
   ruleDescription?: string;
+  // 规则计费（billingType 4）的原始规则结构（去掉说明文字后的其余字段），供本地换算规则售价。
+  rule?: Record<string, unknown>;
 };
 export type ModelData = {
   id: number;

@@ -17,6 +17,7 @@ export type ModelBilling = {
   type: number; tokenUnit?: number; inputPrice?: number; outputPrice?: number; fixedPrice?: number;
   steps?: ModelPriceStep[]; periods?: ModelPricePeriod[]; idleSteps?: ModelPriceStep[]; idleCacheRead?: number; idleCacheWrite?: number;
   ruleDescription?: string;
+  rule?: Record<string, unknown>;
 };
 export type ModelData = {
   id: number; name: string; type: ModelType; abilities: string[]; qualities: string[]; available: boolean;

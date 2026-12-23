@@ -66,6 +66,10 @@
             <el-option :value="true" :label="translate('是')" />
             <el-option :value="false" :label="translate('否')" />
           </el-select>
+          <el-select v-else-if="condition.field === 'reference.media_type'" :modelValue="condition.value" :disabled="disabled" :aria-label="translate('值')" @update:modelValue="condition.value = $event">
+            <el-option value="video" :label="translate('包含参考视频')" />
+            <el-option value="other" :label="translate('不含参考视频')" />
+          </el-select>
           <el-input v-else :modelValue="valueText(condition)" :disabled="disabled" :placeholder="condition.op === 'in' ? translate('多个值用逗号分隔') : translate('值')" :aria-label="translate('值')" @update:modelValue="setValue(condition, $event)" />
           <el-button text type="danger" :icon="IconX" :disabled="disabled" :aria-label="translate('删除条件')" @click="plan.conditions.splice(conditionIndex, 1)" />
         </div>
@@ -136,7 +140,7 @@ const fieldOptions = computed(() => [
   ...props.type === "video" ? [{ value: "resolution", label: translate("分辨率") }] : [],
   ...props.type === "image" || props.type === "video" ? [{ value: "ratio", label: translate("比例") }] : [],
   ...props.type === "image" ? [{ value: "size", label: translate("尺寸") }] : [],
-  ...props.type === "video" ? [{ value: "duration", label: translate("时长（秒）") }, { value: "generateAudio", label: translate("生成音频") }] : [],
+  ...props.type === "video" ? [{ value: "duration", label: translate("时长（秒）") }, { value: "generateAudio", label: translate("生成音频") }, { value: "reference.media_type", label: translate("参考视频") }] : [],
   { value: "other", label: translate("自定义参数") },
 ]);
 const opOptions = computed(() => [
@@ -183,7 +187,7 @@ function operatorsFor(field: string) {
 function setField(condition: PriceRuleCondition, kind: string) {
   condition.field = kind === "other" ? "other.quality" : kind;
   condition.op = "eq";
-  condition.value = kind === "generateAudio" ? true : "";
+  condition.value = kind === "generateAudio" ? true : kind === "reference.media_type" ? "video" : "";
 }
 // 时长和大小比较用数字，“属于”用逗号分隔的多个值，其余按文字比较。
 function numeric(condition: PriceRuleCondition) { return condition.field === "duration" || ["gt", "gte", "lt", "lte"].includes(condition.op); }
@@ -197,7 +201,7 @@ function setValue(condition: PriceRuleCondition, text: string) {
     : parseScalar(text, numeric(condition));
 }
 function valueText(condition: PriceRuleCondition) { return Array.isArray(condition.value) ? condition.value.join(", ") : String(condition.value); }
-function normalizeValue(condition: PriceRuleCondition) { if (condition.field !== "generateAudio") setValue(condition, valueText(condition)); }
+function normalizeValue(condition: PriceRuleCondition) { if (condition.field !== "generateAudio" && condition.field !== "reference.media_type") setValue(condition, valueText(condition)); }
 
 watch(() => props.type, () => { if (!modes.value.includes(price.value.mode)) price.value = emptyPrice(modes.value[0]!); });
 </script>

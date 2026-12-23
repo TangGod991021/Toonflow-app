@@ -27,6 +27,8 @@ export const cloudSchema = z.object({
   mediaModels: mediaModelsSchema,
   mediaToken: z.string().trim().min(1).max(16384).optional(),
   officialPricing: z.array(officialPriceSchema).max(2000).default([]),
+  // 最近一次从上游同步模型目录的时间（毫秒）；旧存档没有该字段，按 0 处理，首次读取时会自动刷新。
+  syncedAt: z.number().int().nonnegative().default(0),
 });
 export type Cloud = z.infer<typeof cloudSchema>;
 export type OfficialPricing = z.infer<typeof officialPriceSchema>;
@@ -60,7 +62,7 @@ export async function loadModelCloud(token: string, signal?: AbortSignal): Promi
     if (status === 401 || status === 403) fail("Toonflow 账号授权无效，请重新登录");
     fail("同步 Toonflow 模型失败，请稍后重试", 502);
   }
-  const payload = cloudSchema.safeParse({ accountToken: token, ...parsed, officialPricing });
+  const payload = cloudSchema.safeParse({ accountToken: token, ...parsed, officialPricing, syncedAt: Date.now() });
   if (!payload.success) fail("平台 Toonflow 云端配置无效", 502);
   return JSON.parse(JSON.stringify(payload.data));
 }

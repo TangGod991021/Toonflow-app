@@ -140,6 +140,94 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
   const billingAccess = <T>(operation: () => Promise<T> | T) => access(operation, "模型账务处理失败，请联系管理员");
   const read = () => routeAccess(() => routing.read());
 
+  // 云端模型目录会随上游上新变化。每个实例按 syncedAt 判断是否过期，过期后从上游重新同步一次，
+  // 自动补建新模型的启用路由。上游不可达时保留现有配置，稍后再试；多实例并发由路由版本号防覆盖。
+  const cloudRefreshIntervalMs = 10 * 60 * 1000;
+  const cloudRefreshCheckIntervalMs = 60 * 1000;
+  const cloudRefreshRetryMs = 60 * 1000;
+  const cloudRefreshTimeoutMs = 20 * 1000;
+  let cloudRefresh: Promise<void> | undefined;
+  let cloudRefreshCheckedAt = 0;
+  let cloudRefreshRetryAt = 0;
+
+  function cloudSyncedAt(cloud: Cloud) {
+    const value = cloud.syncedAt;
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  // 新同步到的云端模型如果没有已存在的转发目标，自动创建一个已启用的路由；已有路由保持不变。
+  function cloudRouteAdditions(current: ModelRoutingSnapshot, cloud: Cloud) {
+    const identifiers = new Set(current.routes.flatMap(route => [route.id, getPublicModelId(route)]));
+    const bound = new Set(current.routes.flatMap(route => route.targets.map(target =>
+      `${route.type}|${target.target}|${target.providerId.toLowerCase()}|${target.upstreamModelId}`)));
+    const additions: ModelRoute[] = [];
+    for (const item of options.cloud.catalog?.(cloud) ?? []) {
+      const key = `${item.type}|toonflowCloud|toonflow|${item.upstreamModelId}`;
+      if (bound.has(key) || identifiers.has(item.publicId)) continue;
+      identifiers.add(item.publicId);
+      bound.add(key);
+      additions.push(modelRouteSchema.parse({
+        id: randomUUID(), publicId: item.publicId, label: item.label.trim().slice(0, 128) || item.publicId,
+        type: item.type, enabled: true,
+        targets: [{ target: "toonflowCloud", providerId: "toonflow", upstreamModelId: item.upstreamModelId, weight: 0 }],
+        circuit: defaultModelCircuit,
+      }));
+    }
+    return additions;
+  }
+
+  async function refreshCloudIfStale() {
+    try {
+      const snapshot = await read();
+      if (!snapshot.cloudConfigured) { cloudRefreshCheckedAt = Date.now(); return; }
+      const raw = await routeAccess(() => routing.readCloud(snapshot.revision));
+      if (!raw) { cloudRefreshCheckedAt = Date.now(); return; }
+      const local = options.cloud.parse(raw);
+      const now = Date.now();
+      const syncedAt = cloudSyncedAt(local);
+      if (syncedAt && now - syncedAt < cloudRefreshIntervalMs) { cloudRefreshCheckedAt = now; return; }
+      const token = z.string().trim().min(1).max(16384).safeParse(local.accountToken);
+      if (!token.success) { cloudRefreshCheckedAt = now; return; }
+      let remote: Cloud;
+      try {
+        remote = options.cloud.parse(await options.cloud.load(token.data, AbortSignal.timeout(cloudRefreshTimeoutMs)));
+      } catch (cause) {
+        cloudRefreshRetryAt = Date.now() + cloudRefreshRetryMs;
+        const status = (cause as { status?: unknown } | null)?.status;
+        console.warn("[模型同步] 自动同步云端模型失败，保留现有配置", typeof status === "number" ? `HTTP ${status}` : cause instanceof Error ? cause.message : "");
+        return;
+      }
+      // 写入前确认管理员没有同时修改路由或重新授权，避免覆盖更新的配置。
+      const latest = await read();
+      if (latest.revision !== snapshot.revision || !latest.cloudConfigured) { cloudRefreshCheckedAt = Date.now(); return; }
+      const latestRaw = await routeAccess(() => routing.readCloud(latest.revision));
+      if (!latestRaw || options.cloud.parse(latestRaw).accountToken !== local.accountToken) { cloudRefreshCheckedAt = Date.now(); return; }
+      const additions = cloudRouteAdditions(latest, remote);
+      try {
+        await routeAccess(() => routing.saveCloud(JSON.parse(JSON.stringify(remote)), latest.revision, additions));
+      } catch (cause) {
+        if ((cause as { status?: unknown } | null)?.status === 409) { cloudRefreshCheckedAt = Date.now(); return; }
+        throw cause;
+      }
+      cloudRefreshCheckedAt = Date.now();
+      cloudRefreshRetryAt = 0;
+      if (additions.length) console.log(`[模型同步] 自动同步云端模型完成，新增 ${additions.length} 个模型路由`);
+    } catch (cause) {
+      cloudRefreshRetryAt = Date.now() + cloudRefreshRetryMs;
+      console.warn("[模型同步] 自动同步云端模型失败，保留现有配置", cause instanceof Error ? cause.message : "");
+    }
+  }
+
+  function ensureCloudFresh(): Promise<void> {
+    if (!options.enabled()) return Promise.resolve();
+    if (cloudRefresh) return cloudRefresh;
+    const now = Date.now();
+    if (now < cloudRefreshRetryAt || now - cloudRefreshCheckedAt < cloudRefreshCheckIntervalMs) return Promise.resolve();
+    const job = refreshCloudIfStale().finally(() => { if (cloudRefresh === job) cloudRefresh = undefined; });
+    cloudRefresh = job;
+    return job;
+  }
+
   function requirePublicModel(type: ModelType, providerId: string, modelId: string) {
     z.enum(modelTypes).parse(type);
     if (!options.enabled()) fail("多租户模型路由尚未开启", 403);
@@ -194,6 +282,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
   }
 
   async function available() {
+    await ensureCloudFresh();
     const snapshot = await read();
     const providers = await readProviders(snapshot.revision);
     const cloud = snapshot.cloudConfigured ? await readCloud(snapshot.revision) : null;
@@ -495,28 +584,16 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       try { cloud = options.cloud.parse(cloud); }
       catch { fail("平台 Toonflow 云端配置无效", 502); }
       signal?.throwIfAborted();
-      // 新同步到的云端模型如果没有已存在的转发目标，自动创建一个已启用的路由；已有路由保持不变。
-      const identifiers = new Set(current.routes.flatMap(route => [route.id, getPublicModelId(route)]));
-      const bound = new Set(current.routes.flatMap(route => route.targets.map(target =>
-        `${route.type}|${target.target}|${target.providerId.toLowerCase()}|${target.upstreamModelId}`)));
-      const additions: ModelRoute[] = [];
-      for (const item of options.cloud.catalog?.(cloud) ?? []) {
-        const key = `${item.type}|toonflowCloud|toonflow|${item.upstreamModelId}`;
-        if (bound.has(key) || identifiers.has(item.publicId)) continue;
-        identifiers.add(item.publicId);
-        bound.add(key);
-        additions.push(modelRouteSchema.parse({
-          id: randomUUID(), publicId: item.publicId, label: item.label.trim().slice(0, 128) || item.publicId,
-          type: item.type, enabled: true,
-          targets: [{ target: "toonflowCloud", providerId: "toonflow", upstreamModelId: item.upstreamModelId, weight: 0 }],
-          circuit: defaultModelCircuit,
-        }));
-      }
+      const additions = cloudRouteAdditions(current, cloud);
       const saved = await routeAccess(() => routing.saveCloud(JSON.parse(JSON.stringify(cloud)), revision, additions));
+      cloudRefreshCheckedAt = Date.now();
+      cloudRefreshRetryAt = 0;
       return { revision: saved.revision, cloudConfigured: saved.cloudConfigured, routesAdded: additions.length };
     },
+    ensureCloudFresh,
     // 账务模块读取可定价模型与官方价目；不传供应商源码或凭据。
     async productDirectory(): Promise<ProductDirectoryItem[]> {
+      await ensureCloudFresh();
       const current = await read();
       let pricing: { model: string; type: ModelType; priceUnit?: string; billing: Record<string, unknown> }[] = [];
       if (current.cloudConfigured) {
@@ -565,6 +642,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     },
     async catalog<K extends ModelType>(types: readonly K[], onEmpty?: (type: K, reason: "unconfigured" | "disabled" | "unpriced" | "unavailable" | "mixed") => void) {
       if (!options.enabled()) fail("多租户模型路由尚未开启", 403);
+      await ensureCloudFresh();
       const current = await read();
       const { catalog, availability } = await buildCatalog(current, types);
       if (onEmpty) for (const type of types) {

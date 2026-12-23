@@ -247,5 +247,8 @@
   "生成统计": "Generation stats",
   "厂商": "Vendor",
   "模型": "Model",
-  "秒": "s"
+  "秒": "s",
+  "参考视频": "Reference video",
+  "包含参考视频": "With reference video",
+  "不含参考视频": "Without reference video"
 }

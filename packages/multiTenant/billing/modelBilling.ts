@@ -91,7 +91,7 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
       const [products, policy] = await Promise.all([options.products(), readPolicy(db)]);
       for (const route of missing) {
         const product = products.find(item => item.id === route.id && item.type === route.type);
-        const converted = officialPriceWithMultiplier(product?.official, policy.multiplier);
+        const converted = officialPriceWithMultiplier(product?.official, policy.multiplier, product?.type);
         const compatible = converted && savePriceSchema.safeParse({ routeId: route.id, type: route.type, price: converted.price, expectedRevision: 0 }).success;
         if (converted && compatible) stored.set(route.id, { price: converted.price, revision: 0, auto: true });
       }
@@ -107,7 +107,7 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
       const [current, policy] = await Promise.all([prices(products), readPolicy()]);
       return products.map(product => {
         const entry = current.get(product.id);
-        const converted = officialPriceWithMultiplier(product.official, policy.multiplier);
+        const converted = officialPriceWithMultiplier(product.official, policy.multiplier, product.type);
         const official = converted && savePriceSchema.safeParse({ routeId: product.id, type: product.type, price: converted.price, expectedRevision: 0 }).success
           ? converted.officialPrice : undefined;
         return {
@@ -125,7 +125,7 @@ export function createModelBilling(dataDirectory: string, wallet: BillingService
       const db = await database();
       if (!await db.writeModelPrice(route.id, route.type, value.price, value.expectedRevision)) fail("售价已变更，请刷新后重试", 409);
       const policy = await readPolicy(db);
-      const official = officialPriceWithMultiplier(route.official, policy.multiplier)?.officialPrice;
+      const official = officialPriceWithMultiplier(route.official, policy.multiplier, route.type)?.officialPrice;
       return { ...publicProduct(route), price: value.price, revision: value.expectedRevision + 1, auto: false, ...(official ? { officialPrice: official } : {}) };
     },
     // 恢复跟随官方价：删除手动售价后改按官方价与倍率生效；没有官方价的路由恢复后不会开放给成员。

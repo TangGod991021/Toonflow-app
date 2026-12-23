@@ -6,7 +6,7 @@ export const modelAmountSchema = z.string().regex(/^(?:0|[1-9]\d{0,9})(?:\.\d{1,
 
 const tokenRates = { input: modelAmountSchema, output: modelAmountSchema, cacheRead: modelAmountSchema, cacheWrite: modelAmountSchema };
 // 规则匹配可用的请求参数：分辨率、比例、尺寸、时长、是否生成音频，以及供应商自定义参数（other.字段名）。
-export const priceRuleFieldSchema = z.string().regex(/^(?:resolution|ratio|size|duration|generateAudio|other\.[a-zA-Z][a-zA-Z0-9]{0,63})$/);
+export const priceRuleFieldSchema = z.string().regex(/^(?:resolution|ratio|size|duration|generateAudio|reference\.media_type|other\.[a-zA-Z][a-zA-Z0-9]{0,63})$/);
 const ruleScalarSchema = z.union([z.string().max(128), z.number().finite(), z.boolean()]);
 export const priceRuleConditionSchema = z.strictObject({
   field: priceRuleFieldSchema,
