@@ -17,6 +17,7 @@ import { cloudStorageRoot } from "@/utils/storage";
 import { isEnabled } from "@/utils/multiTenant/mode";
 import { notifyEvent } from "@/utils/multiTenant/registry";
 import { readPriceReference } from "@/utils/media/priceReference";
+import { ensureVideoPoster } from "@/utils/media/videoPoster";
 import { openTaskLog, type TaskLog } from "@/utils/media/taskLog";
 
 const maxRecordSize = 16 * 1024 * 1024;
@@ -354,6 +355,19 @@ function targetUsage(target: string | undefined) {
   return {};
 }
 
+// 视频任务成功后由服务端截首帧写入画布封面，页面不必先加载原视频；封面失败不影响任务成功。
+async function generateVideoPosters(record: TaskRecord, files: GeneratedMedia[], signal?: AbortSignal) {
+  const videos = files.filter(file => file.mediaType === "video" || file.mimeType.startsWith("video/"));
+  await Promise.all(videos.map(async file => {
+    try {
+      const { path } = await resolveWorkspacePath(record.cwd, file.path);
+      await ensureVideoPoster(path, record.ownerUserId, signal);
+    } catch (cause) {
+      console.warn("媒体任务生成视频封面失败", record.taskId, file.path, cause instanceof Error ? cause.message : cause);
+    }
+  }));
+}
+
 async function settleCharge(task: MediaTask, files: GeneratedMedia[], signal = task.controller?.signal) {
   const { record } = task;
   if ((!record.chargeId && !record.platformFunded) || !record.ownerUserId || task.chargeFinalized) return;
@@ -577,6 +591,7 @@ async function execute(task: MediaTask, resume: boolean, assertProject?: Project
     });
     await locked(task.key, async () => {
       if (record.state !== "running") return;
+      if (record.mediaType === "video") await generateVideoPosters(record, files, task.controller?.signal);
       try {
         await settleCharge(task, files);
       } catch (cause) {
